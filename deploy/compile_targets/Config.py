@@ -4,9 +4,7 @@ from types import SimpleNamespace
 
 PATH_COMPILE_CONFIG = "deploy/compile_targets/Config.json"
 PATH_DEPLOY_SCRIPT_CONFIG = "deploy/deploy_script/config.json"
-PATH_DEPLOY_RESULT = "TezFinBuild/deploy_result/deploy.json"
-PATH_DEPLOY_RESULT_MAINNET = "TezFinBuild/deploy_result/deploy.mainnet.json"
-PATH_DEPLOY_RESULT_SHADOWNET = "TezFinBuild/deploy_result/deploy.shadownet.json"
+PATH_NETWORK_PROFILES = "deploy/network_profiles.json"
 
 class JsonDeserializer:
     # order to formulate correct path, execution must be started from root directory "TezFin"
@@ -20,23 +18,35 @@ class JsonDeserializer:
 
 compileConfig = JsonDeserializer.Deserialize(PATH_COMPILE_CONFIG)
 deployScriptConfig = JsonDeserializer.Deserialize(PATH_DEPLOY_SCRIPT_CONFIG)
+networkProfiles = JsonDeserializer.Deserialize(PATH_NETWORK_PROFILES)
+_selectedNetworkProfile = (
+    os.getenv('TEZFIN_NETWORK_PROFILE')
+    or getattr(deployScriptConfig, 'networkProfile', None)
+)
+_profileName = _selectedNetworkProfile if _selectedNetworkProfile is not None else 'previewnet'
+if _profileName not in vars(networkProfiles):
+    raise ValueError('Unknown network profile: ' + str(_profileName))
+_networkProfile = getattr(networkProfiles, _profileName)
+if _selectedNetworkProfile is not None:
+    deployScriptConfig.networkProfile = _profileName
+if _profileName.startswith('etherlink-'):
+    deployScriptConfig = SimpleNamespace(
+        **{**vars(deployScriptConfig), **vars(_networkProfile)})
 
 # Manifest path resolution must match resolveDeployResultPath() in deploy_script/util.js
 # exactly, otherwise prepare/deploy (JS) and compile targets (this file) can silently
 # read/write different manifests for the same run:
 #   1. DEPLOY_MANIFEST env var, if set (explicit override always wins).
-#   2. A profile-specific default derived from deploy_script/config.json's
-#      networkProfile, so a mainnet config.json never defaults to the Previewnet
-#      manifest file (or vice versa).
-_defaultDeployResultPath = (
-    PATH_DEPLOY_RESULT_MAINNET
-    if getattr(deployScriptConfig, 'networkProfile', None) == 'mainnet'
-    else PATH_DEPLOY_RESULT_SHADOWNET
-    if getattr(deployScriptConfig, 'networkProfile', None) == 'shadownet'
-    else PATH_DEPLOY_RESULT
-)
-deployResult = JsonDeserializer.Deserialize(
-    os.getenv('DEPLOY_MANIFEST', os.getenv('E2E', _defaultDeployResultPath)))
+#   2. TEZFIN_NETWORK_PROFILE overrides deploy_script/config.json's profile.
+#   3. A profile-specific default derived from deploy/network_profiles.json.
+_defaultDeployResultPath = "TezFinBuild/deploy_result/" + _networkProfile.manifestFile
+deployResultPath = os.getenv('DEPLOY_MANIFEST', os.getenv('E2E', _defaultDeployResultPath))
+deployResult = JsonDeserializer.Deserialize(deployResultPath)
+if _profileName.startswith('etherlink-'):
+    if getattr(deployResult, 'chainId', None) != _networkProfile.chainId:
+        raise ValueError(
+            'Etherlink manifest must declare chainId ' + _networkProfile.chainId
+            + ' for profile ' + _profileName)
 
 CUSDt_IRM = compileConfig.CUSDt_IRM
 CUSDtz_IRM = compileConfig.CUSDtz_IRM

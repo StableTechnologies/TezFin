@@ -5,25 +5,20 @@ const glob = require('glob');
 const { InMemorySigner } = require('@taquito/signer');
 const { TezosToolkit } = require('@taquito/taquito');
 const { encodeAddress, encodeKeyHash } = require('@taquito/utils');
+const {
+    resolveNetworkConfig, resolveManifestPath, checkNetworkExpectation, isActuallyMainnet, getNetworkProfile,
+} = require('./network_profiles.js');
 
 const configPath = path.join(__dirname, 'config.json');
-const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+const config = resolveNetworkConfig(JSON.parse(fs.readFileSync(configPath, 'utf8')));
 
 // Single source of truth for the manifest path so prepare/deploy/verify-oracle/preflight
 // can never silently disagree about which file they're reading/writing. Resolution order:
 //   1. DEPLOY_MANIFEST env var, if set (explicit override always wins).
-//   2. A profile-specific default derived from config.json's networkProfile, so a
-//      mainnet config.json never defaults to the Previewnet manifest file (or vice versa).
+//   2. The selected profile (TEZFIN_NETWORK_PROFILE overrides config.json) has its own
+//      manifest filename in the shared network_profiles.json registry.
 function resolveDeployResultPath() {
-    if (process.env.DEPLOY_MANIFEST) {
-        return path.resolve(process.env.DEPLOY_MANIFEST);
-    }
-    const fileName = config.networkProfile === 'mainnet'
-        ? 'deploy.mainnet.json'
-        : config.networkProfile === 'shadownet'
-            ? 'deploy.shadownet.json'
-            : 'deploy.json';
-    return path.join(__dirname, '../../TezFinBuild/deploy_result', fileName);
+    return resolveManifestPath(config.networkProfile);
 }
 
 function getRequiredEnv(name) {
@@ -219,6 +214,9 @@ async function createTezosClient() {
 
     const chainId = await tezos.rpc.getChainId();
     checkChainIdMatch(config.chainId, chainId, 'config.json chainId');
+    if (config.networkProfile) {
+        checkNetworkExpectation(config.networkProfile, config.networkProfile, chainId, config.tezosNode);
+    }
     const publicKeyHash = await signer.publicKeyHash();
     if (config.originator?.pkh && config.originator.pkh !== publicKeyHash) {
         throw new Error(`Configured originator ${config.originator.pkh} does not match signing key ${publicKeyHash}`);
@@ -249,6 +247,10 @@ async function syncDeploymentOriginator(deployResultPath) {
     deployResult.OriginatorAddress = publicKeyHash;
     deployResult.chainId = chainId;
     deployResult.network = config.tezosNode;
+    if (config.networkProfile?.startsWith('etherlink-')) {
+        deployResult.networkProfile = config.networkProfile;
+        deployResult.evmChainId = config.evmChainId;
+    }
     writeDeployResult(deployResultPath, JSON.stringify(deployResult, null, '  '));
     console.log(`[INFO] Set OriginatorAddress to ${publicKeyHash} in ${deployResultPath}`);
 }
@@ -404,7 +406,15 @@ function checkChainIdMatch(expectedChainId, actualChainId, context) {
 }
 
 async function enforceDeploymentPreflight(deployResultPath, networkProfile, chainId, preflight, oracleVerification) {
-    const isMainnet = networkProfile === 'mainnet' || chainId === 'NetXdQprcVkpaWU';
+    const etherlinkMainnet = getNetworkProfile('etherlink-mainnet');
+    if (networkProfile === etherlinkMainnet.networkProfile || chainId === etherlinkMainnet.chainId) {
+        throw new Error(
+            'Etherlink Mainnet deployment is not enabled yet: the L2 deployment pipeline, ' +
+            'approved market inventory and L2-specific production preflight are still required. ' +
+            'The Tezos L1 mainnet allowlist must not be reused for Etherlink.',
+        );
+    }
+    const isMainnet = isActuallyMainnet(networkProfile, chainId);
     if (!isMainnet) {
         return;
     }

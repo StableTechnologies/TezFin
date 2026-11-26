@@ -212,6 +212,93 @@ cd TezFin
 
 ## Compile & Deploy Contracts
 
+### Etherlink network profiles (network preparation only)
+
+Etherlink profiles are separate from Tezos L1 `mainnet` and the existing test
+profiles. Public network defaults are defined once in
+[`deploy/network_profiles.json`](deploy/network_profiles.json) and used by
+both the JavaScript deployer and Python compile configuration.
+
+| Profile | Michelson chain ID | EVM chain ID | Default manifest under `TezFinBuild/deploy_result/` |
+|---|---|---:|---|
+| `etherlink-mainnet` | `NetXohUVN5QWR4f` | 42793 | `deploy.etherlink-mainnet.json` |
+| `etherlink-shadownet` | `NetXtLrzvQDobza` | 127823 | `deploy.etherlink-shadownet.json` |
+
+TezFin contracts and markets run on the **Michelson interface of Etherlink L2**.
+USDt is a **Michelson FA2** underlying, configured with its L2 KT1 address and
+token ID; native XTZ and FA2 token operations do not cross into EVM.
+EVM/NAC is used only to read prices from Pyth Core. Pyth Core prices are updated
+with the upstream [Pyth price_pusher](https://github.com/pyth-network/pyth-crosschain/tree/main/apps/price_pusher),
+not a new TezFin token-transfer adapter or custom production updater.
+
+The Michelson explorers are [Etherlink Mainnet](https://etherlink.tzkt.io/) and
+[Etherlink Shadownet](https://shadownet.etherlink.tzkt.io/). The corresponding EVM
+explorers are [Mainnet](https://explorer.etherlink.com/) and
+[Shadownet](https://shadownet.explorer.etherlink.com/). Both interfaces address L2;
+the legacy `mainnet` profile below remains Tezos L1.
+
+Select the profile explicitly for every deployment/compile process:
+
+```sh
+export TEZFIN_NETWORK_PROFILE=etherlink-shadownet
+node deploy/deploy_script/assert_network.js etherlink-shadownet
+```
+
+For the production network, this command is also read-only and needs no key:
+
+```sh
+TEZFIN_NETWORK_PROFILE=etherlink-mainnet \
+  node deploy/deploy_script/assert_network.js etherlink-mainnet
+```
+
+The checker verifies both RPC chain IDs. No deployment, manifest creation or
+market activation occurs. The selected Etherlink profile overrides the network
+fields of the local deploy config, but retains account and fee configuration.
+It can also be selected through the local config's `networkProfile` field.
+Use `unset TEZFIN_NETWORK_PROFILE` to return to the local config.
+
+`DEPLOY_MANIFEST` remains an explicit path override for JS and Python; it does not
+bypass chain checks. Python compilation requires an existing Etherlink manifest
+with the matching `chainId`. Initial deployment manifests are produced by the
+deployment preparation step with a funded operator account; no L1 addresses,
+old smoke-test oracle addresses or market defaults are copied into a new profile.
+The existing Python-only `E2E` path override is retained for legacy test tooling;
+use `DEPLOY_MANIFEST` for a shared JS/Python path.
+
+Legacy profiles `mainnet`, `previewnet`, `shadownet` and an unset profile retain
+their manifest paths. Unknown profile names fail explicitly. `mainnet` continues
+to mean **Tezos L1 Mainnet**, not Etherlink. Both production chain IDs are treated
+as mainnet for confidence-approval safeguards. Previewnet/mock deployment cannot
+run against either production chain, and the L1 mainnet script rejects Etherlink.
+
+**Etherlink Mainnet origination remains blocked** in the generic deployment path
+until an L2-specific pipeline and production preflight are implemented. The L1
+canonical-address allowlist is not a valid L2 allowlist. These network profiles
+are not a complete L2 launcher and do not authorize deployment or activation.
+
+#### Market-dependent work still required
+
+The following items remain open after network-profile preparation and must be
+completed once the launch markets are agreed:
+
+- Configure native XTZ and Michelson FA2 USDt using the selected L2 network's
+  underlying address, token ID and decimals; verify exact-transfer behavior.
+- Finalize market and IRM compile/deploy targets, names, dependency order, initial
+  exchange rates and the new deployment's address wiring.
+- Approve collateral factors, supply/borrow caps, IRM parameters, liquidation
+  settings, oracle bounds, feed mapping and confidence/freshness policies.
+  Proxy assets additionally require depeg policy and explicit activation approval.
+- Configure and verify the actual Comptroller/market identities, admin/governance
+  handoff and per-market post-deployment checks before unpausing.
+- Populate L2 frontend/shared address registries and token metadata, then run full
+  supply/withdraw/borrow/repay/liquidation and wallet E2E on the selected markets.
+
+Separate remaining work includes the L2 deployment pipeline, frontend network/
+wallet profiles, production RPC redundancy and post-deploy automation. The
+Pyth price_pusher ownership/SLA, funding, monitoring and signed-data access for the
+actual feeds (including XTZ/USD if selected) remain production gates. Public RPCs
+in the profile registry do not provide an updater or an availability guarantee.
+
 Before listing an underlying, complete the [market listing checklist](docs/MarketListingChecklist.md). In particular, this cash-accounting design supports only exact-transfer underlyings.
 
 To compile and deploy all contracts at once:

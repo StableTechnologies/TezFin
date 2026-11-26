@@ -13,9 +13,8 @@ Covers:
      asset-specific IRM config block), not another market's IRM config block by
      mistake - mirrors the same class of bug test_irm_wiring.py catches for the
      ꜰToken market compile targets themselves.
-  3. Config.py's `_defaultDeployResultPath` and deploy_script/util.js's
-     `resolveDeployResultPath()` resolve to the same default manifest file for a given
-     `networkProfile` ("previewnet" vs "mainnet"), so the two languages can't silently
+  3. Config.py and deploy_script/network_profiles.js resolve to the same manifest
+     for legacy and Etherlink profiles, including environment overrides, so they cannot silently
      read/write different manifests for the same run (this parity is already asserted
      in comments in both files; this test actually executes both and compares).
 
@@ -31,7 +30,7 @@ import tempfile
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 COMPILE_TARGETS_DIR = os.path.join(REPO_ROOT, 'deploy', 'compile_targets')
 SHELL_SCRIPTS_DIR = os.path.join(REPO_ROOT, 'deploy', 'shell_scripts')
-UTIL_JS_PATH = os.path.join(REPO_ROOT, 'deploy', 'deploy_script', 'util.js')
+NETWORK_PROFILES_JS_PATH = os.path.join(REPO_ROOT, 'deploy', 'deploy_script', 'network_profiles.js')
 
 SHELL_SCRIPTS_TO_CHECK = ['deploy_previewnet.sh', 'deploy_mainnet.sh']
 
@@ -86,40 +85,54 @@ def check_ctzbtc_irm_config_source():
     return []
 
 
-def resolve_python_default_manifest_path(networkProfile):
-    """Runs Config.py's actual _defaultDeployResultPath logic (not a re-implementation
-    of it), by exec'ing its source with JsonDeserializer.Deserialize monkeypatched (via
-    a runner script written to a temp file, to avoid any nested-quoting issues with
-    -c) so the deploy_script/config.json read returns a fake object with just the
-    networkProfile under test, without touching the real (copilot-ignored) config.json
-    on disk."""
+def profile_test_environment(profile_override=None, manifest_override=None):
+    env = os.environ.copy()
+    for key in ('TEZFIN_NETWORK_PROFILE', 'DEPLOY_MANIFEST', 'E2E'):
+        env.pop(key, None)
+    if profile_override is not None:
+        env['TEZFIN_NETWORK_PROFILE'] = profile_override
+    if manifest_override is not None:
+        env['DEPLOY_MANIFEST'] = manifest_override
+    return env
+
+
+def resolve_python_default_manifest_path(networkProfile, profile_override=None, manifest_override=None, manifest_fields=None):
+    """Execute actual profile resolution with fake config objects, without opening either config.json."""
     configPyPath = os.path.join(COMPILE_TARGETS_DIR, 'Config.py')
     runnerSource = (
-        "import sys, json\n"
+        "import ast, sys\n"
         "from types import SimpleNamespace\n"
-        f"sys.path.insert(0, {COMPILE_TARGETS_DIR!r})\n"
         f"with open({configPyPath!r}) as f:\n"
-        "    configPySource = f.read()\n"
-        "patched = configPySource.replace(\n"
-        "    'deployScriptConfig = JsonDeserializer.Deserialize(PATH_DEPLOY_SCRIPT_CONFIG)',\n"
-        f"    'deployScriptConfig = SimpleNamespace(networkProfile=' + repr({networkProfile!r}) + ')',\n"
-        ")\n"
-        # Only exec up to (and including) the _defaultDeployResultPath assignment: the
-        # lines after it try to actually open the resolved manifest file, which may not
-        # exist locally (e.g. deploy.mainnet.json before a real mainnet run has ever
-        # happened). We only care about the resolved *path*, not reading the manifest.
-        "marker = 'deployResult = JsonDeserializer.Deserialize('\n"
-        "cutoff = patched.index(marker)\n"
-        "truncated = patched[:cutoff]\n"
-        "namespace = {'__name__': 'Config'}\n"
-        "exec(compile(truncated, 'Config.py', 'exec'), namespace)\n"
-        "print(namespace['_defaultDeployResultPath'])\n"
+        "    tree = ast.parse(f.read())\n"
+        "nodes = []\n"
+        "for node in tree.body:\n"
+        "    if isinstance(node, ast.Assign):\n"
+        "        name = node.targets[0].id if isinstance(node.targets[0], ast.Name) else None\n"
+        "        if name == 'compileConfig':\n"
+        "            continue\n"
+        "        if name == 'deployResult':\n"
+        f"            if {manifest_fields is None!r}:\n"
+        "                break\n"
+        f"            node.value = ast.parse('SimpleNamespace(**' + repr({manifest_fields!r}) + ')').body[0].value\n"
+        "        if name == 'CUSDt_IRM':\n"
+        "            break\n"
+        "        if name == 'deployScriptConfig':\n"
+        "            if isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute):\n"
+        f"                node.value = ast.parse('SimpleNamespace(networkProfile=' + repr({networkProfile!r}) + ')').body[0].value\n"
+        "    nodes.append(node)\n"
+        "tree.body = nodes\n"
+        "namespace = {'__name__': 'Config', 'SimpleNamespace': SimpleNamespace}\n"
+        "exec(compile(ast.fix_missing_locations(tree), 'Config.py', 'exec'), namespace)\n"
+        "print(namespace['deployResultPath'])\n"
     )
     with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as runnerFile:
         runnerFile.write(runnerSource)
         runnerPath = runnerFile.name
     try:
-        result = subprocess.run([sys.executable, runnerPath], cwd=REPO_ROOT, capture_output=True, text=True)
+        result = subprocess.run(
+            [sys.executable, runnerPath], cwd=REPO_ROOT, capture_output=True, text=True,
+            env=profile_test_environment(profile_override, manifest_override),
+        )
     finally:
         os.unlink(runnerPath)
     if result.returncode != 0:
@@ -127,59 +140,20 @@ def resolve_python_default_manifest_path(networkProfile):
     return result.stdout.strip()
 
 
-def resolve_js_default_manifest_path(networkProfile):
-    """Runs deploy_script/util.js's actual resolveDeployResultPath() (not a
-    re-implementation of it) from its real location, so Node's normal module
-    resolution finds deploy_script/node_modules (e.g. `glob`) without needing to copy
-    or symlink node_modules into a temp directory (which breaks in CI when
-    node_modules hasn't been installed under a symlink target, or when the temp dir
-    lives on a different filesystem than the repo checkout).
-
-    To inject the networkProfile under test without permanently mutating the real
-    (copilot-ignored) config.json, this backs up the real file's bytes (if it exists),
-    overwrites it with a throwaway config declaring the given networkProfile, runs the
-    check, and restores the original bytes (or removes the file if it didn't exist
-    before) in a finally block - so a crash mid-test can't leave a stray fake
-    config.json behind unnoticed and the developer's real config.json is untouched by
-    the time this function returns either way."""
-    realDeployScriptDir = os.path.dirname(UTIL_JS_PATH)
-    configJsonPath = os.path.join(realDeployScriptDir, 'config.json')
-
-    originalConfigBytes = None
-    configJsonExisted = os.path.exists(configJsonPath)
-    if configJsonExisted:
-        with open(configJsonPath, 'rb') as f:
-            originalConfigBytes = f.read()
-
-    try:
-        with open(configJsonPath, 'w') as f:
-            json.dump({'networkProfile': networkProfile, 'tezosNode': 'https://example.invalid'}, f)
-
-        script = (
-            f"const {{ resolveDeployResultPath }} = require({json.dumps(UTIL_JS_PATH)});"
-            "console.log(resolveDeployResultPath());"
-        )
-        env = os.environ.copy()
-        env.pop('DEPLOY_MANIFEST', None)
-        result = subprocess.run(
-            ['node', '-e', script],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f'Failed to evaluate util.js default path for networkProfile={networkProfile!r}: {result.stderr}')
-        return result.stdout.strip()
-    finally:
-        if configJsonExisted:
-            with open(configJsonPath, 'wb') as f:
-                f.write(originalConfigBytes)
-        else:
-            try:
-                os.remove(configJsonPath)
-            except FileNotFoundError:
-                pass
+def resolve_js_default_manifest_path(networkProfile, profile_override=None, manifest_override=None):
+    """Run the same pure resolver used by util.js, without reading or changing config.json."""
+    script = (
+        f"const {{ resolveNetworkConfig, resolveManifestPath }} = require({json.dumps(NETWORK_PROFILES_JS_PATH)});"
+        f"const config = resolveNetworkConfig({{networkProfile: {json.dumps(networkProfile)}}});"
+        "console.log(resolveManifestPath(config.networkProfile));"
+    )
+    result = subprocess.run(
+        ['node', '-e', script], cwd=REPO_ROOT, capture_output=True, text=True,
+        env=profile_test_environment(profile_override, manifest_override),
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f'Failed to evaluate JS default path for networkProfile={networkProfile!r}: {result.stderr}')
+    return result.stdout.strip()
 
 
 def check_manifest_path_resolution_parity():
@@ -187,22 +161,50 @@ def check_manifest_path_resolution_parity():
     file for a given networkProfile, otherwise compile targets and deploy scripts can
     silently read/write different files for what's meant to be the same run."""
     failures = []
-    for networkProfile in ['previewnet', 'mainnet', None]:
+    cases = [(name, None, None) for name in [
+        'previewnet', 'mainnet', 'shadownet', 'etherlink-mainnet', 'etherlink-shadownet', None,
+    ]]
+    cases += [
+        ('mainnet', 'etherlink-mainnet', None),
+        ('shadownet', 'etherlink-shadownet', None),
+        ('previewnet', 'etherlink-mainnet', '/tmp/explicit etherlink manifest.json'),
+    ]
+    for networkProfile, profile_override, manifest_override in cases:
         try:
-            pyPath = resolve_python_default_manifest_path(networkProfile)
-            jsPath = resolve_js_default_manifest_path(networkProfile)
+            pyPath = resolve_python_default_manifest_path(networkProfile, profile_override, manifest_override)
+            jsPath = resolve_js_default_manifest_path(networkProfile, profile_override, manifest_override)
         except RuntimeError as error:
             failures.append(str(error))
             continue
 
-        pyFileName = os.path.basename(pyPath)
-        jsFileName = os.path.basename(jsPath)
-        if pyFileName != jsFileName:
+        if os.path.abspath(pyPath) != os.path.abspath(jsPath):
             failures.append(
-                f'networkProfile={networkProfile!r}: Config.py resolves to "{pyFileName}", but util.js '
-                f'resolves to "{jsFileName}". These must match or the JS and Python sides of the deploy '
+                f'networkProfile={networkProfile!r}, override={profile_override!r}: Config.py resolves '
+                f'to "{pyPath}", but JS resolves to "{jsPath}". These must match or the deploy '
                 f'pipeline can silently disagree about which manifest file to use.'
             )
+    for resolver in (resolve_python_default_manifest_path, resolve_js_default_manifest_path):
+        try:
+            resolver('unknown-network')
+        except RuntimeError:
+            continue
+        failures.append(f'{resolver.__name__} accepted an unknown profile instead of rejecting it')
+    for profile, chain_id in [
+        ('etherlink-mainnet', 'NetXohUVN5QWR4f'),
+        ('etherlink-shadownet', 'NetXtLrzvQDobza'),
+    ]:
+        try:
+            resolve_python_default_manifest_path('previewnet', profile, manifest_fields={'chainId': chain_id})
+        except RuntimeError as error:
+            failures.append(str(error))
+        for manifest_fields in [{}, {'chainId': 'NetXdQprcVkpaWU'}]:
+            try:
+                resolve_python_default_manifest_path('previewnet', profile, manifest_fields=manifest_fields)
+            except RuntimeError as error:
+                if 'Etherlink manifest must declare chainId' not in str(error):
+                    failures.append(str(error))
+                continue
+            failures.append(f'Config.py accepted a missing/wrong Etherlink manifest chain for {profile}')
     return failures
 
 
@@ -221,7 +223,7 @@ def main():
     print('Deploy pipeline wiring check passed:')
     print('  - All Compile*.py targets referenced from deploy_previewnet.sh/deploy_mainnet.sh exist.')
     print('  - CompileCtzBTC_IRM.py reads parameters only from CFG.CtzBTC_IRM.')
-    print('  - Config.py and util.js agree on the default manifest path for previewnet/mainnet/unset profiles.')
+    print('  - Python/JS manifest paths agree for legacy and Etherlink profiles, environment overrides and explicit manifests.')
 
 
 if __name__ == '__main__':
