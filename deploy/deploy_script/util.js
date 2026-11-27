@@ -165,7 +165,7 @@ async function findOriginationAddress(opHash, {
     throw new Error(`Timed out waiting for confirmation of ${opHash}`);
 }
 
-async function deployMichelsonContract(tezos, contract, initialStorage, name) {
+async function deployMichelsonContract(tezos, contract, initialStorage, name, onInjected) {
     const feeSafetyMultiplier = Number(
         process.env.TEZOS_FEE_SAFETY_MULTIPLIER || config.feeSafetyMultiplier || 1.2,
     );
@@ -189,6 +189,7 @@ async function deployMichelsonContract(tezos, contract, initialStorage, name) {
         gasLimit: estimate.gasLimit,
         storageLimit: estimate.storageLimit,
     });
+    if (onInjected) await onInjected(operation.hash);
     console.log(`[INFO] Injected ${name}: ${operation.hash}`);
 
     let address;
@@ -585,6 +586,7 @@ module.exports = {
     runE2E,
     run,
     runDeployment,
+    deployMichelsonContract,
     syncDeploymentOriginator,
     verifyOracleAddress,
     config,

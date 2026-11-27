@@ -18,6 +18,7 @@
     "check": "node -e \"require('./util').checkConnection().catch(error => { console.error('[ERROR] ' + error.message); process.exitCode = 1; })\"",
     "deploy": "node deploy.js",
     "deploy:e2e": "node deploy_e2e.js",
+    "deploy:l2-core": "node etherlink_core.js",
     "estimate:origination": "node estimate_origination.js",
     "measure:origination-size": "node measure_origination_size.js",
     "prepare:deploy": "node prepare.js",

@@ -293,11 +293,165 @@ completed once the launch markets are agreed:
 - Populate L2 frontend/shared address registries and token metadata, then run full
   supply/withdraw/borrow/repay/liquidation and wallet E2E on the selected markets.
 
-Separate remaining work includes the L2 deployment pipeline, frontend network/
+Separate remaining work includes the market/production L2 deployment pipeline, frontend network/
 wallet profiles, production RPC redundancy and post-deploy automation. The
 Pyth price_pusher ownership/SLA, funding, monitoring and signed-data access for the
 actual feeds (including XTZ/USD if selected) remain production gates. Public RPCs
 in the profile registry do not provide an updater or an availability guarantee.
+
+### Etherlink core deployment pipeline (pre-market preparation)
+
+The [core pipeline](deploy/deploy_script/etherlink_core.js) supports:
+
+- `prepare`: create a new isolated `CORE_ONLY` manifest using a public admin address;
+- `plan`: show the fixed `TezFinOracle -> Governance -> Comptroller` order and missing inputs;
+- `compile`: freshly compile selected core targets, measure complete origination
+  size and save artifact hashes; this is a **preview**, not deployable output;
+- `deploy`: compile with actual dependency addresses, originate and verify only
+  selected core contracts on **Etherlink Shadownet**, or verify and skip an already
+  journaled deployment;
+- `recover`: identify an applied origination in an exact block and verify its
+  code/storage before recording the recovered address, without signing.
+
+No market, IRM, token, feed configuration, risk approval, governance handoff or
+unpause transaction is included. The unchanged oracle constructor's unused legacy
+`oracle` storage slot is explicitly initialized to the public admin address; the
+pipeline does not copy a L1 PriceOracle or deploy a mock. Pyth remains unconfigured
+and fails closed until the separate approved oracle-configuration phase.
+Comptroller initially has no listed markets and transfers paused.
+
+#### Prepare and compile without keys
+
+Run from the repository root in Bash or zsh:
+
+```sh
+npm ci --prefix deploy/deploy_script
+export TEZFIN_NETWORK_PROFILE=etherlink-shadownet
+export L2_RUN_DIR="$PWD/TezFinBuild/l2_runs/$(date -u +%Y%m%dT%H%M%SZ)"
+printf '%s' 'Public Shadownet admin tz address: '
+read -r L2_SOURCE
+
+node deploy/deploy_script/etherlink_core.js prepare \
+  --run-dir "$L2_RUN_DIR" --profile "$TEZFIN_NETWORK_PROFILE" --source "$L2_SOURCE"
+node deploy/deploy_script/etherlink_core.js plan --run-dir "$L2_RUN_DIR"
+node deploy/deploy_script/etherlink_core.js compile \
+  --run-dir "$L2_RUN_DIR" --target TezFinOracle
+node deploy/deploy_script/etherlink_core.js compile \
+  --run-dir "$L2_RUN_DIR" --target Governance
+```
+
+`prepare` refuses to overwrite an existing manifest. It selects **no default risk
+values**: `CoreRiskParameters.closeFactorMantissa` and
+`liquidationIncentiveMantissa` start at `null`. `plan` reports them as missing.
+`compile`/`deploy` with `--target Comptroller` or default `core` refuses to proceed
+without both values. Once agreed, enter their exact **decimal strings scaled by
+10^18** in the local manifest, or supply them to the initial `prepare` command
+using `--close-factor-mantissa` and `--liquidation-incentive-mantissa`.
+Keep both approval flags false: providing test parameters is not production approval.
+The operator guard accepts close factor in `(0, 1]` and liquidation multiplier in
+`[1, 2]`; these are input sanity bounds, not recommended launch settings.
+
+To preview all three targets after those inputs are provided:
+
+```sh
+node deploy/deploy_script/etherlink_core.js compile --run-dir "$L2_RUN_DIR"
+```
+
+Comptroller preview substitutes clearly labeled placeholder dependency addresses
+when Governance/TezFinOracle have not been deployed. Every preview artifact is
+marked `preview: true` and is never used by `deploy`. The deployment path freshly
+compiles Comptroller only after both real addresses exist.
+Set `SMARTPY_CLI` if your verified SmartPy 0.16.0 CLI is not at
+`$HOME/smartpy-cli/SmartPy.sh`.
+
+Each target gets its own new artifact directory and compile manifest. The runner
+cannot redeploy a stale shared compile batch or accidentally originate previous
+targets when compiling a subsequent target. Size and artifact SHA-256 are saved
+in `artifact.json`. These are **run-specific** hashes (including public admin/
+dependency addresses), not replacements for the canonical CI hash file.
+The new [L2-only compile target](deploy/compile_targets/CompileEtherlinkCore.py)
+does not consume or rewrite the legacy deployment/market compile configuration.
+Legacy L1/Previewnet compile targets and their artifact hashes are unchanged.
+
+#### Shadownet deployment: operator-only signing
+
+This is a preparatory core deployment, **not a full TezFin launch**.
+Provide a funded Michelson Shadownet account matching both the public address in
+the run manifest and the local deploy config's `originator.pkh`. The network
+profile overrides RPC/chain settings but never substitutes the signing account.
+Do not send private keys in chat or commit them.
+
+```sh
+export TEZFIN_NETWORK_PROFILE=etherlink-shadownet
+printf '%s' 'Shadownet Tezos private key: '
+read -r -s TEZOS_PRIVATE_KEY; printf '\n'
+export TEZOS_PRIVATE_KEY
+export L2_CORE_DEPLOY_CONFIRM=etherlink-shadownet
+
+set -o pipefail
+node deploy/deploy_script/etherlink_core.js deploy --run-dir "$L2_RUN_DIR" \
+  2>&1 | tee -a "$L2_RUN_DIR/deployment.log"
+
+unset TEZOS_PRIVATE_KEY L2_CORE_DEPLOY_CONFIRM
+```
+
+The command verifies both RPC chain IDs before sending and validates manifest
+network, signer and scope. Without liquidation inputs, use `--target TezFinOracle`
+or `--target Governance` to deploy just those independent contracts.
+All Mainnet writes remain blocked, regardless of confirmation variables.
+
+Successful stage results are saved in `manifest.json` and
+`deployment-state.json`; operation hashes are journaled before confirmation.
+Re-running `deploy` in the **same directory** verifies matching code, role-bound
+addresses and selected Comptroller liquidation settings before skipping a target.
+A changed artifact/hash or changed compile binding cannot silently resume.
+The pipeline has no automatic activation step.
+
+#### Interrupted origination and recovery
+
+Before calling the origination helper, the pipeline durably saves the stage as
+`submitting`. If the node returns an operation hash, it saves `injected` with that
+hash before waiting for confirmation. An unresolved stage blocks **all** further
+originations on restart, even when no contract address was saved.
+Do not remove journal entries or switch to a fresh directory to bypass this block:
+an operation may have reached the chain despite a timeout.
+
+If the hash is known and the origination has been included, recover with its exact
+block level (replace `123456` with the actual level):
+
+```sh
+node deploy/deploy_script/etherlink_core.js recover \
+  --run-dir "$L2_RUN_DIR" --target TezFinOracle --block 123456
+```
+
+If a broadcast returned no hash, first locate its actual operation in the
+wallet/node and supply `--operation-hash` as well. Recovery requires exactly one
+applied origination from the recorded public operator, matching compiled code and
+verified resulting storage; it does not guess an address or send a second operation.
+Reverted or still unknown operations require operator investigation and are not
+automatically marked resolved.
+
+`pipeline.lock` protects concurrent commands using the same directory. After an
+abrupt process termination it can remain: inspect the PID recorded in it and remove
+only that exact lock file after confirming the original process has stopped.
+The unresolved deployment journal remains authoritative after lock cleanup.
+Run artifacts under `TezFinBuild/l2_runs/` are ignored by Git; keep them and the
+terminal log as deployment evidence.
+
+#### Pipeline work still blocked on market agreement
+
+- Final Michelson market/IRM targets, FA2 USDt address, decimals/token ID
+  and initial exchange rates.
+- Approved global liquidation inputs and per-market collateral/caps/IRM policy.
+- Approved Pyth feeds/confidence/freshness and price bounds for the real
+  Comptroller/market identities; live feed verification including actual XTZ if selected.
+- Governance/multisig handoff and per-market post-deploy checks before activation.
+- Mainnet-specific production preflight and safe activation payloads: the current
+  core-only Shadownet path must not be promoted by merely changing its RPC.
+- Upstream Pyth price_pusher configuration/funding/monitoring, frontend wiring and full market E2E.
+- Integration of the final reviewed Pyth decoder fix/live-test workflow into the
+  launch branch before real oracle or market validation. Compiling the current
+  core source is not a substitute for merging the approved oracle changes.
 
 Before listing an underlying, complete the [market listing checklist](docs/MarketListingChecklist.md). In particular, this cash-accounting design supports only exact-transfer underlyings.
 
