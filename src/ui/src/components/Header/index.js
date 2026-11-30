@@ -15,9 +15,9 @@ import borrowLimitIcon from '../../assets/borrowLimitIcon.svg';
 
 import { supplyCompositionAction } from '../../reduxContent/supplyComposition/actions';
 import { borrowCompositionAction } from '../../reduxContent/borrowComposition/actions';
+import { getNetworkConfig, isEtherlinkProfile } from '../../networkConfig';
 
-// eslint-disable-next-line import/no-dynamic-require
-const config = require(`../../library/${process.env.REACT_APP_ENV || 'mainnet'}-network-config.json`);
+const config = getNetworkConfig();
 
 const Header = () => {
     const classes = useStyles();
@@ -38,7 +38,7 @@ const Header = () => {
     return (
         <HeaderCon className={classes1.root}>
             <Typography className={classes.networkType}>
-                {network !== 'mainnet'
+                {!isEtherlinkProfile(network) && network !== 'mainnet'
                     && `Note: Tezfin is currently operating on the Tezos test network ${networkType}.`}
             </Typography>
             <Grid container className={classes.compositionGrid}>

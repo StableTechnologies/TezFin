@@ -1,10 +1,11 @@
 /* eslint-disable array-element-newline */
 /* eslint-disable import/extensions */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Route, BrowserRouter as Router, Switch } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 
 import Grid from '@mui/material/Grid';
+import Alert from '@mui/material/Alert';
 import { comptrollerAction, granadanetAction, tezosNodeAction } from './reduxContent/nodes/actions';
 import { allMarketAction, marketAction } from './reduxContent/market/actions';
 
@@ -22,6 +23,7 @@ import Footer from './components/Footer';
 
 import { addWalletAction, disconnectWalletAction } from './reduxContent/addWallet/actions';
 import { getActiveAccount, subscribeToWalletChanges } from './util';
+import { isDeploymentConfigured } from './components/Constants';
 
 const App = () => {
     const dispatch = useDispatch();
@@ -29,6 +31,8 @@ const App = () => {
     const { server } = useSelector((state) => state.nodes.tezosNode);
     const { protocolAddresses, comptroller } = useSelector((state) => state.nodes);
     const { markets } = useSelector((state) => state.market);
+    const [connectionError, setConnectionError] = useState('');
+    const deploymentConfigured = isDeploymentConfigured();
 
     useEffect(() => {
         dispatch(tezosNodeAction());
@@ -37,7 +41,7 @@ const App = () => {
 
     useEffect(() => {
         dispatch(comptrollerAction(protocolAddresses, server));
-    }, [dispatch, server]);
+    }, [dispatch, server, protocolAddresses]);
 
     useEffect(() => {
         const doMarketAction = () => {
@@ -62,12 +66,16 @@ const App = () => {
                 }
                 if (!address) {
                     dispatch(disconnectWalletAction());
-                } else if (server && protocolAddresses && comptroller) {
+                } else if (server && (protocolAddresses === null || (protocolAddresses && comptroller))) {
                     await dispatch(addWalletAction(address, server, protocolAddresses, comptroller, markets, isCurrent));
+                }
+                if (isCurrent()) {
+                    setConnectionError('');
                 }
             } catch (error) {
                 if (isCurrent()) {
                     dispatch(disconnectWalletAction());
+                    setConnectionError(error.message);
                 }
             }
         };
@@ -90,6 +98,7 @@ const App = () => {
         <Router>
             <Grid className="App">
                 <Nav />
+                {connectionError && <Alert severity="error">{connectionError}</Alert>}
                 <Switch>
                     <Route exact path="/dashboard">
                         <Header />
@@ -97,7 +106,7 @@ const App = () => {
                     </Route>
                     <Route exact path={['/about', '/market']} component={ComingSoon} />
                     <Route exact path="/debugDashboard">
-                        <DebugDashboard />
+                        {deploymentConfigured ? <DebugDashboard /> : <Alert severity="info">L2 market contracts are not configured yet.</Alert>}
                     </Route>
                     <Route exact path={['/', '/dashboard']}>
                         {' '}

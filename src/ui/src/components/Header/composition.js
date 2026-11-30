@@ -11,7 +11,7 @@ import StackedBars from '../StackedBars/index.tsx';
 
 import { nFormatter } from '../../util';
 import { useStyles } from './style';
-import { isRecoveryMode } from '../Constants';
+import { isRecoveryMode, isDeploymentConfigured } from '../Constants';
 
 const Composition = (props) => {
     const classes = useStyles();
@@ -20,7 +20,7 @@ const Composition = (props) => {
     } = props;
 
     const { totalCollateral } = useSelector((state) => state.supplyComposition.supplyComposition);
-    const recoveryMode = isRecoveryMode();
+    const recoveryMode = isRecoveryMode() || !isDeploymentConfigured();
     let compositionContent = <Typography>Unavailable</Typography>;
     if (!recoveryMode && supplyBar) {
         compositionContent = <StackedBars composition={data} />;

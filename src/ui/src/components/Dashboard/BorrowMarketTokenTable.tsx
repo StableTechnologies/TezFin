@@ -24,7 +24,7 @@ import AllMarketModal from '../AllMarketModal';
 import TableSkeleton from '../Skeleton';
 
 import { useStyles } from './style';
-import { getAddresses, isRecoveryMode } from '../Constants';
+import { getAddresses, isRecoveryMode, isDeploymentConfigured } from '../Constants';
 
 const BorrowMarketTokenTable = (props) => {
     const classes = useStyles();
@@ -40,7 +40,11 @@ const BorrowMarketTokenTable = (props) => {
     };
 
     const handleClickDetails = (asset: AssetType) => {
-        const fTokenAddress = getAddresses().fTokens[asset];
+        const addresses = getAddresses();
+        if (!addresses) {
+            throw new Error('L2 market contract addresses are not configured.');
+        }
+        const fTokenAddress = addresses.fTokens[asset];
         const tzktUrl = `${getExplorerLink()}/${fTokenAddress}/operations`;
         window.open(tzktUrl, '_blank');
     };
@@ -77,6 +81,9 @@ const BorrowMarketTokenTable = (props) => {
                     </TableRow>
                 </TableHead>
                 <TableBody>
+                    {!isDeploymentConfigured() && (
+                        <TableRow><TableCell colSpan={5}>Market data is not available until L2 contracts are configured.</TableCell></TableRow>
+                    )}
                     {tableData?.map((data) => (
                         <React.Fragment key={data.title}>
                             {(address && data.walletBalance) || (!address && data.marketSize) ? (

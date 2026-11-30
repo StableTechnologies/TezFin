@@ -806,9 +806,69 @@ transfer integration is introduced. EVM/NAC is only the oracle price path;
 price_pusher operates separately from users' supply/borrow/repay transactions.
 Actual FA2 market address wiring and live wallet/market E2E still need validation.
 
-Separate frontend Etherlink profiles, custom-network wallet setup, explorer links
-and live wallet validation are subsequent work. Existing L1 and Previewnet
-network selection remains unchanged by the identity foundation.
+The Etherlink profile setup below uses this identity foundation. Existing L1 and
+Previewnet network selection is preserved. Pairing an actual external wallet
+and signing remain operator-run checks; automated tests do not claim those steps
+have been performed.
+
+### Etherlink frontend profiles and Beacon networks
+
+The public browser profiles are defined in
+[`src/ui/src/networkConfig.js`](src/ui/src/networkConfig.js). Their chain IDs,
+RPCs and explorers match the deployment registry, with an automated parity test.
+They contain no deployment account, market contract address or private setting.
+Existing legacy configuration JSON is unchanged.
+
+| Browser profile | Beacon network | Michelson chain ID | Michelson / EVM explorer |
+|---|---|---|---|
+| `etherlink-mainnet` | custom, Etherlink Mainnet | `NetXohUVN5QWR4f` | `https://etherlink.tzkt.io` / `https://explorer.etherlink.com` |
+| `etherlink-shadownet` | custom, Etherlink Shadownet | `NetXtLrzvQDobza` | `https://shadownet.etherlink.tzkt.io` / `https://shadownet.explorer.etherlink.com` |
+
+Beacon receives the selected profile's **Michelson RPC**, not the EVM RPC and
+not the Tezos L1 RPC. Before restoring/connecting an account, estimating an
+operation, or handing a prepared batch to Beacon, the browser checks
+`GET /chains/main/chain_id` against that profile. Wrong chain IDs, HTTP failures
+and a 20s request timeout are surfaced as errors; the wallet permission request
+or transaction handoff does not proceed. Disconnect remains available without
+requiring a successful RPC query.
+
+L2 builds retain the original dashboard layout, navigation, composition panels,
+market tables and modal components. The same application uses the selected L2
+profile and Beacon custom network; there is no replacement network-only page.
+Until L2 contract addresses are configured, composition values show `Unavailable`,
+and tables show explicit empty
+states without market action buttons. The L2 registry is explicitly unconfigured
+(`null`), not a copy of L1 addresses; no contract or balance RPC is attempted.
+Wallet identity can still connect without fabricated account balances.
+Actual Michelson L2 market addresses and FA2 token actions are connected in a
+separate stage.
+
+From the repository root, after building the shared utility package:
+
+```sh
+npm run start:etherlink-shadownet --prefix src/ui
+# Or, for the Mainnet L2 profile:
+npm run start:etherlink-mainnet --prefix src/ui
+```
+
+Production builds:
+
+```sh
+npm run build:etherlink-shadownet --prefix src/ui
+npm run build:etherlink-mainnet --prefix src/ui
+```
+
+Both use `REACT_APP_ENV` at **build/start time**; changing deployment
+`TEZFIN_*` environment variables does not rewrite a built browser bundle.
+Public endpoint changes belong in the browser profile and require a rebuild.
+Never put private keys, mnemonics or Pyth API tokens in `REACT_APP_*` variables:
+browser build-time values are public.
+
+The original `start`, `mainnet`, `previewnet` and `build` commands retain their
+legacy meaning. Unknown environment names fail rather than falling back to L1.
+This step does not submit Pyth updates, transfer tokens or enable markets.
+Pyth updates are handled separately by the upstream price_pusher; user-facing
+XTZ and FA2 USDt operations remain on Michelson.
 
 1. Build Util
 

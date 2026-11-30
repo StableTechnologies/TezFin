@@ -6,10 +6,18 @@ jest.mock('tezoslendingplatformjs', () => ({ TezosLendingPlatform: { GetAccount:
 jest.mock('../../util', () => ({ captureWalletSession: jest.fn(), assertWalletSession: jest.fn() }));
 
 beforeEach(() => {
+    jest.clearAllMocks();
     captureWalletSession.mockResolvedValue({ address: 'account-a' });
     assertWalletSession.mockResolvedValue(undefined);
     TezosLendingPlatform.GetAccount.mockResolvedValue({ address: 'account-a' });
     
+});
+test('restores wallet identity without fabricating balances or querying unconfigured L2 contracts', async () => {
+    const dispatch = jest.fn();
+    await addWalletAction('account-a', 'rpc', null, undefined, {})(dispatch);
+    expect(TezosLendingPlatform.GetAccount).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith({ type: GET_ACCOUNT, payload: { address: 'account-a' } });
+    expect(assertWalletSession).toHaveBeenCalled();
 });
 test('loads only the matching wallet account', async () => {
     const dispatch = jest.fn();

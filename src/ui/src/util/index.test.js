@@ -1,5 +1,6 @@
 const ADDRESS_A = 'tz1XTWbfhyWK9xmPAa6TyQUSv437JFgZDzgA';
 const ADDRESS_B = 'tz1MCGdC9qYbSjtWEbup9i17WkohvzwCm2HV';
+const originalFetch = global.fetch;
 const mockAccount = {
     address: ADDRESS_A, accountIdentifier: `${ADDRESS_A}-mainnet`, senderId: 'wallet-a', network: { type: 'mainnet' }
 };
@@ -49,8 +50,9 @@ beforeEach(() => {
     mockConfirmation.mockResolvedValue('confirmed');
     mockToolkit.estimate.batch.mockImplementation(async () => [{ gasLimit: 123, storageLimit: 456, suggestedFeeMutez: 789 }]);
     mockWallet.requestPermissions.mockResolvedValue(undefined);
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => 'NetXtLrzvQDobza' }));
 });
-afterEach(() => { delete process.env.REACT_APP_ENV; });
+afterEach(() => { delete process.env.REACT_APP_ENV; global.fetch = originalFetch; });
 
 test.each(['mainnet', 'shadownet'])('%s permissions omit a custom RPC for mobile wallets', async (type) => {
     const app = load(type);
@@ -154,4 +156,41 @@ test.each([ADDRESS_B, '0x3766C7B66689b33395264DcAbfe4436E690D5A41'])('rejects ex
     expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
     expect(mockToolkit.wallet.batch).not.toHaveBeenCalled();
     expect(mockSend).not.toHaveBeenCalled();
+});
+
+test.each([
+    ['etherlink-shadownet', 'NetXtLrzvQDobza', 'https://shadownet.etherlink.tzkt.io'],
+    ['etherlink-mainnet', 'NetXohUVN5QWR4f', 'https://etherlink.tzkt.io']
+])('%s checks Michelson RPC before requesting custom-network permissions', async (profile, chainId, explorer) => {
+    const app = load(profile);
+    const network = mockWalletConstructor.mock.calls[0][0].network;
+    expect(network.type).toBe('custom');
+    mockActive.network = network;
+    global.fetch.mockResolvedValue({ ok: true, json: async () => chainId });
+    await expect(app.getWallet()).resolves.toEqual({ address: ADDRESS_A });
+    expect(global.fetch).toHaveBeenCalledWith(`${network.rpcUrl}/chains/main/chain_id`, expect.anything());
+    expect(app.getExplorerLink()).toBe(explorer);
+    expect(mockWallet.requestPermissions).toHaveBeenCalledTimes(1);
+});
+
+test('wrong L2 RPC chain prevents permissions and transaction estimation', async () => {
+    const app = load('etherlink-shadownet');
+    mockActive.network = mockWalletConstructor.mock.calls[0][0].network;
+    global.fetch.mockResolvedValue({ ok: true, json: async () => 'NetXdQprcVkpaWU' });
+    await expect(app.getWallet()).rejects.toThrow('Wrong Michelson network');
+    expect(mockWallet.requestPermissions).not.toHaveBeenCalled();
+    expect((await app.evaluateTransaction(operations, ADDRESS_A)).error.message).toContain('Wrong Michelson network');
+    expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
+});
+
+test('a late L2 RPC network change is rejected immediately before handing operations to Beacon', async () => {
+    const app = load('etherlink-shadownet');
+    mockActive.network = mockWalletConstructor.mock.calls[0][0].network;
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
+    const provider = mockToolkit.setWalletProvider.mock.calls.at(-1)[0];
+    global.fetch.mockResolvedValue({ ok: true, json: async () => 'NetXdQprcVkpaWU' });
+    mockSend.mockImplementation(() => provider.sendOperations(operations));
+    const result = await app.confirmTransaction(opGroup);
+    expect(result.error.message).toContain('Wrong Michelson network');
+    expect(mockWallet.sendOperations).not.toHaveBeenCalled();
 });

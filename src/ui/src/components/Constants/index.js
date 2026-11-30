@@ -28,22 +28,28 @@ import fstXTZ from '../../assets/fstXTZ.svg';
 
 export const getAddresses = () => {
     switch (process.env.REACT_APP_ENV) {
+    case 'etherlink-mainnet':
+    case 'etherlink-shadownet':
+        return null;
     case 'shadownet':
         return testnetAddresses;
     case 'tezosx-previewnet':
         return previewnetAddresses;
     case 'mainnet':
+    case undefined:
+    case '':
         return mainnetAddresses;
     default:
-        return mainnetAddresses;
+        throw new Error(`Unknown frontend network profile: ${process.env.REACT_APP_ENV}`);
     }
 };
 
-export const isRecoveryMode = () => Boolean(getAddresses().comptrollerDataSource);
+export const isDeploymentConfigured = () => getAddresses() !== null;
+export const isRecoveryMode = () => Boolean(getAddresses()?.comptrollerDataSource);
 
 const addresses = getAddresses();
 
-export const tokens = [
+export const tokens = addresses ? [
     {
         title: 'XTZ',
         name: 'Tezos (Tez)',
@@ -103,7 +109,7 @@ export const tokens = [
     // {
     //     title: 'WTZ', logo: wtz, fLogo: fWTZ, banner: 'WTZ', assetType: AssetType.WTZ // TODO:  update fToken for  WTZ
     // }
-].filter(Boolean);
+].filter(Boolean) : [];
 export const tokenColor = {
     XTZ: 'rgb(51,145,246)',
     USDtz: 'rgb(24,157,163)',
