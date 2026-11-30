@@ -82,6 +82,9 @@ export const getActiveAccount = () => walletSession.getAddress();
 export const evaluateTransaction = async (operations, expectedAddress) => {
     try {
         const session = await walletSession.capture(expectedAddress);
+        if (operations.some((operation) => operation.source !== undefined && operation.source !== session.address)) {
+            throw new Error('Operation source does not match the connected Tezos wallet account. Rebuild the transaction for the current account.');
+        }
         // On previewnet estimation is unreliable — let the wallet estimate
         if (config.infra.network === 'tezosx-previewnet') {
             const batch = createBatch(operations.map((op) => ({ ...op, kind: OpKind.TRANSACTION })), session);

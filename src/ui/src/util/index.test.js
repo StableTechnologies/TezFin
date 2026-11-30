@@ -1,5 +1,7 @@
+const ADDRESS_A = 'tz1XTWbfhyWK9xmPAa6TyQUSv437JFgZDzgA';
+const ADDRESS_B = 'tz1MCGdC9qYbSjtWEbup9i17WkohvzwCm2HV';
 const mockAccount = {
-    address: 'account-a', accountIdentifier: 'account-a-mainnet', senderId: 'wallet-a', network: { type: 'mainnet' }
+    address: ADDRESS_A, accountIdentifier: `${ADDRESS_A}-mainnet`, senderId: 'wallet-a', network: { type: 'mainnet' }
 };
 let mockActive;
 let mockEvent;
@@ -54,7 +56,7 @@ test.each(['mainnet', 'shadownet'])('%s permissions omit a custom RPC for mobile
     const app = load(type);
     mockActive.network = { type };
     expect(mockWalletConstructor.mock.calls[0][0].network).toEqual({ type });
-    await expect(app.getWallet()).resolves.toEqual({ address: 'account-a' });
+    await expect(app.getWallet()).resolves.toEqual({ address: ADDRESS_A });
     expect(mockWallet.requestPermissions).toHaveBeenCalledWith();
 });
 
@@ -64,17 +66,17 @@ test('Previewnet uses its named custom network and preserves the estimation bypa
     expect(network).toMatchObject({ type: 'custom', name: 'TezosX Previewnet' });
     expect(network.rpcUrl).toMatch(/^https:/);
     mockActive.network = network;
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
     expect(opGroup).toBeDefined();
     expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
-    expect(mockToolkit.wallet.batch).toHaveBeenCalledWith([{ ...operations[0], kind: 'transaction', source: 'account-a' }]);
+    expect(mockToolkit.wallet.batch).toHaveBeenCalledWith([{ ...operations[0], kind: 'transaction', source: ADDRESS_A }]);
 });
 
 test('estimates limits, sends once, and waits for one confirmation', async () => {
     const app = load();
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    const { opGroup } = await app.evaluateTransaction([{ ...operations[0], source: ADDRESS_A }], ADDRESS_A);
     expect(mockToolkit.wallet.batch).toHaveBeenCalledWith([{
-        ...operations[0], kind: 'transaction', gasLimit: 123, storageLimit: 456, fee: 789, source: 'account-a'
+        ...operations[0], kind: 'transaction', gasLimit: 123, storageLimit: 456, fee: 789, source: ADDRESS_A
     }]);
     const { response } = await app.confirmTransaction(opGroup);
     expect(mockSend).toHaveBeenCalledTimes(1);
@@ -84,15 +86,15 @@ test('estimates limits, sends once, and waits for one confirmation', async () =>
 
 test('refuses a batch after a wallet account change', async () => {
     const app = load();
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
-    mockActive = { ...mockActive, address: 'account-b' }; mockEvent();
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
+    mockActive = { ...mockActive, address: ADDRESS_B }; mockEvent();
     expect((await app.confirmTransaction(opGroup)).error).toBeInstanceOf(Error);
     expect(mockSend).not.toHaveBeenCalled();
 });
 
 test('refuses operations composed from stale displayed account data', async () => {
     const app = load();
-    expect((await app.evaluateTransaction(operations, 'account-b')).error).toBeInstanceOf(Error);
+    expect((await app.evaluateTransaction(operations, ADDRESS_B)).error).toBeInstanceOf(Error);
     expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
 });
 
@@ -102,13 +104,13 @@ test('refuses an account change during estimation', async () => {
         mockEvent();
         return [{ gasLimit: 123, storageLimit: 456, suggestedFeeMutez: 789 }];
     });
-    expect((await app.evaluateTransaction(operations, 'account-a')).error).toBeInstanceOf(Error);
+    expect((await app.evaluateTransaction(operations, ADDRESS_A)).error).toBeInstanceOf(Error);
     expect(mockSend).not.toHaveBeenCalled();
 });
 
 test('does not submit the same prepared batch twice concurrently', async () => {
     const app = load();
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
     const results = await Promise.all([app.confirmTransaction(opGroup), app.confirmTransaction(opGroup)]);
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(results.filter((result) => result.error)).toHaveLength(1);
@@ -128,18 +130,28 @@ test('allows a fresh permission attempt after rejection', async () => {
     const app = load();
     mockWallet.requestPermissions.mockRejectedValueOnce(new Error('cancelled'));
     await expect(app.getWallet()).rejects.toThrow('cancelled');
-    await expect(app.getWallet()).resolves.toEqual({ address: 'account-a' });
+    await expect(app.getWallet()).resolves.toEqual({ address: ADDRESS_A });
 });
 
 
 test('rechecks the session after Taquito mapping and its final head RPC read', async () => {
     const app = load();
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
     const provider = mockToolkit.setWalletProvider.mock.calls.at(-1)[0];
     mockSend.mockImplementation(async () => {
         mockEvent();
         return provider.sendOperations(operations);
     });
+
     expect((await app.confirmTransaction(opGroup)).error).toBeDefined();
     expect(mockWallet.sendOperations).not.toHaveBeenCalled();
+});
+
+test.each([ADDRESS_B, '0x3766C7B66689b33395264DcAbfe4436E690D5A41'])('rejects explicit source %s before estimation instead of replacing its identity', async (source) => {
+    const app = load();
+    const result = await app.evaluateTransaction([{ ...operations[0], source }], ADDRESS_A);
+    expect(result.error).toEqual(expect.objectContaining({ message: expect.stringContaining('source does not match') }));
+    expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
+    expect(mockToolkit.wallet.batch).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
 });

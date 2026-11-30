@@ -778,6 +778,38 @@ verification in step 5.
 
 ## Build and Run UI
 
+### Wallet identity foundation for the Michelson application
+
+The canonical application user is **the implicit Tezos wallet address on the
+selected Michelson network**, obtained through Beacon. The same address on a
+different network is not the same protocol account. The frontend keeps account
+reads and prepared operations tied to that wallet session, including its network
+and wallet connection; switching or disconnecting invalidates prepared actions.
+For a custom network, both the app and wallet must identify the configured
+Michelson RPC. Two missing RPC URLs do not establish a matching network.
+
+The current wallet entrypoint accepts valid implicit `tz...` addresses, not
+EVM `0x...` addresses, originated `KT1...` accounts or contract aliases.
+An operation explicitly composed for a different `source` is rejected before
+estimation rather than silently rewritten. Accepted batches use the captured
+Tezos address as their source and revalidate the session before submission.
+This keeps the displayed borrower/collateral owner and signing account aligned.
+
+| Address/credential | Role |
+|---|---|
+| Connected implicit Tezos address | Application user and signer for Michelson operations |
+| Pyth price_pusher EVM key / Pyth API key | Off-chain Pyth operator credentials; never frontend user identity or browser configuration |
+
+Native XTZ and FA2 USDt operations remain on Michelson and use the connected
+Tezos wallet. No EVM user wallet, address-alias mapping or cross-runtime token
+transfer integration is introduced. EVM/NAC is only the oracle price path;
+price_pusher operates separately from users' supply/borrow/repay transactions.
+Actual FA2 market address wiring and live wallet/market E2E still need validation.
+
+Separate frontend Etherlink profiles, custom-network wallet setup, explorer links
+and live wallet validation are subsequent work. Existing L1 and Previewnet
+network selection remains unchanged by the identity foundation.
+
 1. Build Util
 
 ```sh
