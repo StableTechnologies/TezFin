@@ -94,6 +94,33 @@ test('preparation creates a core-only manifest without old addresses, selected m
     assert.throws(() => createManifest('mainnet', SOURCE), /Select etherlink/);
 });
 
+test('core manifests retain the selected RPC pair and reject endpoint drift before a write', async (t) => {
+    const directory = setup(t);
+    config.tezosNode = 'https://michelson.provider.invalid/rpc';
+    config.evmNode = 'https://evm.provider.invalid/rpc';
+    const inputs = manifest();
+    assert.equal(inputs.network, config.tezosNode);
+    assert.equal(inputs.evmNode, config.evmNode);
+    assert.deepEqual(plan(inputs).rpcEndpoints, { michelson: inputs.network, evm: inputs.evmNode });
+    config.evmNode = 'https://different-evm.provider.invalid';
+    await assert.rejects(deployCore(inputs, directory, ['Governance'], services(directory)), /RPC pair differs/);
+    assert.equal(fs.existsSync(path.join(directory, 'deployment-state.json')), false);
+    const oldManifest = manifest();
+    delete oldManifest.evmNode;
+    assert.doesNotThrow(() => validateManifest(oldManifest));
+    await assert.rejects(deployCore(oldManifest, directory, ['Governance'], services(directory)), /RPC pair differs/);
+});
+
+test('a failed RPC pair check stops the deployment CLI before signing or origination', async (t) => {
+    const directory = setup(t);
+    await main(['prepare', '--run-dir', directory, '--profile', 'etherlink-shadownet', '--source', SOURCE]);
+    t.mock.method(global, 'fetch', async () => ({ ok: false, status: 503 }));
+    await assert.rejects(main(['deploy', '--run-dir', directory, '--target', 'Governance']), /HTTP 503/);
+    assert.equal(fs.existsSync(path.join(directory, 'deployment-state.json')), false);
+    assert.equal(fs.existsSync(path.join(directory, 'rpc-preflight.json')), false);
+    assert.equal(fs.existsSync(path.join(directory, 'pipeline.lock')), false);
+});
+
 test('core deployment follows dependencies, verifies addresses and safely resumes without originating again', async (t) => {
     const directory = setup(t);
     const inputs = manifest();

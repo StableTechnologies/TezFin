@@ -7,7 +7,7 @@ const { validateKeyHash, validateContractAddress, validateOperation, ValidationR
 const {
     config, createTezosClient, deployMichelsonContract, verifyExistingContract, michelineScriptEqual,
 } = require('./util.js');
-const { getNetworkProfile, checkNetworkExpectation } = require('./network_profiles.js');
+const { getNetworkProfile, checkNetworkExpectation, resolveNetworkConfig, validateRpcUrl } = require('./network_profiles.js');
 const { assertNetwork } = require('./assert_network.js');
 const { measureOriginationSize, resolveArtifactPaths, DEFAULT_MAX_TOTAL_BYTES } = require('./measure_origination_size.js');
 
@@ -49,8 +49,12 @@ function validateManifest(manifest) {
     }
     const network = getNetworkProfile(profile);
     if (manifest.DeploymentScope !== 'CORE_ONLY' || manifest.chainId !== network.chainId ||
-        manifest.evmChainId !== network.evmChainId || manifest.network !== network.tezosNode) {
+        manifest.evmChainId !== network.evmChainId) {
         throw new Error('Core manifest scope/network binding does not match the selected Etherlink profile');
+    }
+    if (validateRpcUrl(manifest.network, 'Manifest Michelson RPC') !== manifest.network ||
+        (manifest.evmNode !== undefined && validateRpcUrl(manifest.evmNode, 'Manifest EVM RPC') !== manifest.evmNode)) {
+        throw new Error('Manifest RPC endpoints must be normalized without a trailing slash');
     }
     if (validateKeyHash(manifest.OriginatorAddress) !== ValidationResult.VALID) {
         throw new Error('OriginatorAddress must be the public tz address of the deployment operator');
@@ -62,6 +66,7 @@ function validateManifest(manifest) {
     const allowed = new Set([
         'networkProfile', 'chainId', 'evmChainId', 'network', 'OriginatorAddress', 'DeploymentScope',
         'MarketActivationApproved', 'CoreRiskParametersApproved', 'CoreRiskParameters', 'Markets', ...TARGETS,
+        'evmNode',
     ]);
     if (Object.keys(manifest).some((key) => !allowed.has(key))) {
         throw new Error('Core manifest contains unsupported keys; do not copy L1/token/oracle manifests');
@@ -94,10 +99,11 @@ function requireRisk(manifest, targets) {
 }
 
 function createManifest(profile, source, options = {}) {
-    const network = getNetworkProfile(profile);
+    const network = resolveNetworkConfig(config, { ...process.env, TEZFIN_NETWORK_PROFILE: profile });
     const manifest = {
         networkProfile: profile, chainId: network.chainId, evmChainId: network.evmChainId,
-        network: network.tezosNode, OriginatorAddress: source, DeploymentScope: 'CORE_ONLY',
+        network: network.tezosNode, evmNode: network.evmNode,
+        OriginatorAddress: source, DeploymentScope: 'CORE_ONLY',
         MarketActivationApproved: false, CoreRiskParametersApproved: false, Markets: [],
         CoreRiskParameters: {
             closeFactorMantissa: options['close-factor-mantissa'] ?? null,
@@ -123,16 +129,14 @@ function plan(manifest) {
     validateManifest(manifest);
     return {
         scope: 'CORE_ONLY', networkProfile: manifest.networkProfile,
+        rpcEndpoints: { michelson: manifest.network, evm: manifest.evmNode ?? getNetworkProfile(manifest.networkProfile).evmNode },
         order: TARGETS, marketActivation: 'NOT_ALLOWED',
         missingCoreInputs: Object.entries(manifest.CoreRiskParameters).filter(([, value]) => value === null).map(([key]) => key),
-        productionDeployment: 'BLOCKED_PENDING_L2_PRODUCTION_PREFLIGHT_AND_APPROVALS',
-        remaining: [
-            'Approved native XTZ and Michelson FA2 USDt markets with network-local addresses, decimals and token IDs',
-            'Michelson market/IRM compile targets, exchange rates and FA2 transfer/accounting verification',
-            'Risk approval: collateral factors, caps, IRMs, liquidation parameters and price bounds',
-            'Actual feed mapping, confidence/freshness approval and XTZ validation if selected',
-            'Governance handoff, oracle configuration for real Comptroller/markets, post-deploy checks',
-            'Upstream Pyth price_pusher configuration/operations/funding, frontend addresses and full market/wallet E2E',
+        productionDeployment: 'OUTSIDE_CORE_SCOPE',
+        nextStages: [
+            'Add frontend network and wallet configuration',
+            'Configure selected markets and their deployment parameters in separate changes',
+            'Add live integration and end-to-end testing in a separate commit',
         ],
     };
 }
@@ -212,7 +216,10 @@ function requireTestnetWrite(manifest) {
         throw new Error('Writes require L2_CORE_DEPLOY_CONFIRM=etherlink-shadownet');
     }
     checkNetworkExpectation(manifest.networkProfile, config.networkProfile, config.chainId, config.tezosNode);
-    if (config.tezosNode !== manifest.network) throw new Error('Selected deployment RPC differs from the manifest');
+    if (config.tezosNode !== manifest.network ||
+        config.evmNode !== (manifest.evmNode ?? getNetworkProfile(manifest.networkProfile).evmNode)) {
+        throw new Error('Selected deployment RPC pair differs from the manifest');
+    }
 }
 
 async function deployCore(manifest, runDir, targets, overrides = {}) {
@@ -340,7 +347,8 @@ async function main(argv = process.argv.slice(2)) {
             for (const target of targets) await compileTarget(manifest, target, runDir, true);
         } else if (command === 'deploy') {
             requireTestnetWrite(manifest);
-            await assertNetwork(manifest.networkProfile);
+            const rpcReport = await assertNetwork(manifest.networkProfile);
+            writeJson(path.join(runDir, 'rpc-preflight.json'), rpcReport);
             await deployCore(manifest, runDir, selectedTargets(options.target));
         } else {
             await recoverCore(manifest, runDir, options);

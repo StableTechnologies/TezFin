@@ -251,6 +251,7 @@ async function syncDeploymentOriginator(deployResultPath) {
     if (config.networkProfile?.startsWith('etherlink-')) {
         deployResult.networkProfile = config.networkProfile;
         deployResult.evmChainId = config.evmChainId;
+        deployResult.evmNode = config.evmNode;
     }
     writeDeployResult(deployResultPath, JSON.stringify(deployResult, null, '  '));
     console.log(`[INFO] Set OriginatorAddress to ${publicKeyHash} in ${deployResultPath}`);

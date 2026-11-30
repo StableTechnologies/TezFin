@@ -251,9 +251,10 @@ TEZFIN_NETWORK_PROFILE=etherlink-mainnet \
   node deploy/deploy_script/assert_network.js etherlink-mainnet
 ```
 
-The checker verifies both RPC chain IDs. No deployment, manifest creation or
-market activation occurs. The selected Etherlink profile overrides the network
-fields of the local deploy config, but retains account and fee configuration.
+The checker verifies both RPC chain IDs and the pair-health conditions described
+below. No deployment, manifest creation or market activation occurs. The selected
+Etherlink profile supplies network defaults but retains account/fee configuration.
+An endpoint from another profile is never carried into the newly selected one.
 It can also be selected through the local config's `networkProfile` field.
 Use `unset TEZFIN_NETWORK_PROFILE` to return to the local config.
 
@@ -271,33 +272,102 @@ to mean **Tezos L1 Mainnet**, not Etherlink. Both production chain IDs are treat
 as mainnet for confidence-approval safeguards. Previewnet/mock deployment cannot
 run against either production chain, and the L1 mainnet script rejects Etherlink.
 
-**Etherlink Mainnet origination remains blocked** in the generic deployment path
-until an L2-specific pipeline and production preflight are implemented. The L1
-canonical-address allowlist is not a valid L2 allowlist. These network profiles
-are not a complete L2 launcher and do not authorize deployment or activation.
+**This stage supports Etherlink Shadownet core origination only.** Mainnet
+origination and market activation are outside its scope; existing deployment
+safeguards remain enforced. The L1 canonical-address allowlist is not reused
+for L2.
 
-#### Market-dependent work still required
+### Two RPC endpoints per Etherlink network
 
-The following items remain open after network-profile preparation and must be
-completed once the launch markets are agreed:
+The deployment/compile tooling treats the two interfaces separately:
 
-- Configure native XTZ and Michelson FA2 USDt using the selected L2 network's
-  underlying address, token ID and decimals; verify exact-transfer behavior.
-- Finalize market and IRM compile/deploy targets, names, dependency order, initial
-  exchange rates and the new deployment's address wiring.
-- Approve collateral factors, supply/borrow caps, IRM parameters, liquidation
-  settings, oracle bounds, feed mapping and confidence/freshness policies.
-  Proxy assets additionally require depeg policy and explicit activation approval.
-- Configure and verify the actual Comptroller/market identities, admin/governance
-  handoff and per-market post-deployment checks before unpausing.
-- Populate L2 frontend/shared address registries and token metadata, then run full
-  supply/withdraw/borrow/repay/liquidation and wallet E2E on the selected markets.
+| Network | Michelson RPC | EVM JSON-RPC |
+|---|---|---|
+| Etherlink Mainnet | `https://michelson.etherlink.mainnet.octez.io` | `https://node.mainnet.etherlink.com` |
+| Etherlink Shadownet | `https://michelson.etherlink.shadownet.octez.io` | `https://node.shadownet.etherlink.com` |
 
-Separate remaining work includes the market/production L2 deployment pipeline, frontend network/
-wallet profiles, production RPC redundancy and post-deploy automation. The
-Pyth price_pusher ownership/SLA, funding, monitoring and signed-data access for the
-actual feeds (including XTZ/USD if selected) remain production gates. Public RPCs
-in the profile registry do not provide an updater or an availability guarantee.
+Use the Michelson endpoint for Taquito/SmartPy, storage, views and manager
+operations, native XTZ and FA2 USDt. EVM JSON-RPC is used for Pyth Core and the
+upstream price_pusher, plus read-only chain/block checks. Neither endpoint is
+the Tezos L1 RPC. The public defaults come from the network profile registry;
+this stage does not create paid infrastructure or an automatic failover service.
+
+Endpoint selection for the explicitly selected Etherlink profile:
+
+1. `TEZFIN_MICHELSON_RPC` / `TEZFIN_EVM_RPC`, independently, if set;
+2. `tezosNode` / `evmNode` from the local deploy config **only if its profile
+   already matches the selected profile**;
+3. the selected profile's public defaults.
+
+Both JS and Python use the same precedence. Overrides require an explicit
+Etherlink profile and HTTPS URLs without whitespace, credentials, query strings
+or fragments. Empty overrides fail instead of silently choosing another node.
+Trailing slashes are normalized. Do not put keys in endpoint URLs or commit
+provider credentials. The separate legacy `TEZOS_RPC`/`PYTH_EVM_RPC` options of
+older read-only tools are not aliases for these deployment settings.
+
+Keyless pair checks from the repository root:
+
+```sh
+TEZFIN_NETWORK_PROFILE=etherlink-shadownet \
+  npm run check:rpc --prefix deploy/deploy_script -- etherlink-shadownet
+TEZFIN_NETWORK_PROFILE=etherlink-mainnet \
+  npm run check:rpc --prefix deploy/deploy_script -- etherlink-mainnet
+```
+
+The [RPC pair checker](deploy/deploy_script/rpc_pair.js) makes only reads:
+
+- verifies the expected Michelson chain ID and EVM `eth_chainId`;
+- checks that both heads have valid levels/timestamps and are not stale;
+- permits a head age of up to 120s and local clock skew up to 30s into the future;
+- rejects head timestamps more than 60s apart;
+- reads the common block height when one interface is ahead, then requires
+  matching timestamps. Michelson and EVM hashes use different representations
+  and are reported separately, not compared as equal strings;
+- surfaces HTTP/JSON-RPC errors, missing block history and timeouts (20s per
+  request), with non-zero CLI exit status and no success-shaped fallback.
+
+These are **RPC node-health limits**, not oracle price-age settings. They do
+not validate Pyth prices, invoke NAC, prove finality, or provide a service SLA.
+The JSON report includes both heads and the common block. Both public network
+pairs were checked successfully using this command.
+
+For alternate public/provider endpoints, set both values before preparing a run:
+
+```sh
+export TEZFIN_NETWORK_PROFILE=etherlink-shadownet
+# Replace these example URLs with actual public HTTPS endpoints.
+export TEZFIN_MICHELSON_RPC=https://michelson.provider.example/rpc
+export TEZFIN_EVM_RPC=https://evm.provider.example/rpc
+npm run check:rpc --prefix deploy/deploy_script -- etherlink-shadownet
+```
+
+New core manifests record the selected Michelson RPC as `network` and the EVM
+endpoint as `evmNode`. `plan` displays the pair, and `deploy` refuses endpoint
+drift before signing. It runs the pair preflight and saves `rpc-preflight.json`
+before any origination. Older manifests without `evmNode` retain the profile's
+public EVM default; they are not silently rebound to a custom provider.
+To change providers for an existing run, explicitly review/update its endpoint
+binding and environment; do not change chain IDs or contract addresses.
+
+To return to profile defaults, clear endpoint overrides (and remove custom
+endpoints from the matching local config if present):
+
+```sh
+unset TEZFIN_MICHELSON_RPC TEZFIN_EVM_RPC
+```
+
+Frontend RPC/wallet configuration and the wider application address/RPC-consumer
+audit remain separate stages. Legacy network profile behavior is unchanged.
+
+#### Subsequent release stages
+
+After network profiles, core pipeline and the RPC pair workstream, continue with
+frontend network/wallet configuration and
+application address wiring. Selected-market configuration and live integration/
+end-to-end testing will be delivered separately, not as prerequisites reported
+by this core-only pipeline. Public RPC defaults do not constitute an updater
+service or an availability guarantee.
 
 ### Etherlink core deployment pipeline (pre-market preparation)
 
@@ -438,20 +508,14 @@ The unresolved deployment journal remains authoritative after lock cleanup.
 Run artifacts under `TezFinBuild/l2_runs/` are ignored by Git; keep them and the
 terminal log as deployment evidence.
 
-#### Pipeline work still blocked on market agreement
+#### Scope of this pipeline stage
 
-- Final Michelson market/IRM targets, FA2 USDt address, decimals/token ID
-  and initial exchange rates.
-- Approved global liquidation inputs and per-market collateral/caps/IRM policy.
-- Approved Pyth feeds/confidence/freshness and price bounds for the real
-  Comptroller/market identities; live feed verification including actual XTZ if selected.
-- Governance/multisig handoff and per-market post-deploy checks before activation.
-- Mainnet-specific production preflight and safe activation payloads: the current
-  core-only Shadownet path must not be promoted by merely changing its RPC.
-- Upstream Pyth price_pusher configuration/funding/monitoring, frontend wiring and full market E2E.
-- Integration of the final reviewed Pyth decoder fix/live-test workflow into the
-  launch branch before real oracle or market validation. Compiling the current
-  core source is not a substitute for merging the approved oracle changes.
+This stage provides market-independent core orchestration: isolated manifests,
+fresh compilation, dependency ordering, artifact verification and origination
+resume/recovery. It does not choose token addresses, create markets or apply
+market parameters. FA2 market configuration, price_pusher operations and live
+end-to-end testing belong to separate changes. Token-specific readiness checks
+are not part of this stage.
 
 Before listing an underlying, complete the [market listing checklist](docs/MarketListingChecklist.md). In particular, this cash-accounting design supports only exact-transfer underlyings.
 

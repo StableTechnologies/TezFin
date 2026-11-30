@@ -221,22 +221,29 @@ test('Etherlink public network check verifies both interfaces without requiring 
     let evmChainId = '0x1f34f';
     const calls = [];
     t.mock.method(console, 'log', () => {});
-    t.mock.method(global, 'fetch', async (url) => {
+    const timestamp = Math.floor(Date.now() / 1000) - 5;
+    t.mock.method(global, 'fetch', async (url, options) => {
         calls.push(url);
+        const method = options?.body ? JSON.parse(options.body).method : null;
         return {
             ok: true,
-            json: async () => url === configuration.evmNode
-                ? { result: evmChainId } : configuration.chainId,
+            json: async () => method === 'eth_chainId' ? { result: evmChainId }
+                : method === 'eth_getBlockByNumber' ? { result: {
+                    number: '0x7b', timestamp: `0x${timestamp.toString(16)}`, hash: `0x${'a'.repeat(64)}`,
+                } }
+                    : url.endsWith('/header') ? { level: 123, timestamp: new Date(timestamp * 1000).toISOString(), hash: 'BTestHead' }
+                        : configuration.chainId,
         };
     });
     await assertNetwork('etherlink-shadownet', configuration);
     assert.deepEqual(calls, [
         `${configuration.tezosNode}/chains/main/chain_id`, configuration.evmNode,
+        `${configuration.tezosNode}/chains/main/blocks/head/header`, configuration.evmNode,
     ]);
     evmChainId = '0xa729';
     await assert.rejects(assertNetwork('etherlink-shadownet', configuration), /EVM RPC does not match/);
     evmChainId = null;
-    await assert.rejects(assertNetwork('etherlink-shadownet', configuration), /EVM RPC does not match/);
+    await assert.rejects(assertNetwork('etherlink-shadownet', configuration), /RPC returned no result/);
 });
 
 test('Etherlink Mainnet never permits a testnet confidence approval bypass, even under a mislabeled profile', () => {

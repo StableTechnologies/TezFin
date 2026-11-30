@@ -12,13 +12,41 @@ function getNetworkProfile(name) {
     return profiles[name];
 }
 
+function validateRpcUrl(value, label) {
+    let url;
+    try {
+        url = new URL(value);
+    } catch {
+        throw new Error(`${label} must be a public HTTPS RPC URL`);
+    }
+    if (typeof value !== 'string' || /[\s\\?#]/.test(value) || url.protocol !== 'https:' ||
+        !url.hostname || url.username || url.password || url.search || url.hash) {
+        throw new Error(`${label} must be an HTTPS RPC URL without embedded credentials, query or fragment`);
+    }
+    return value.replace(/\/+$/, '');
+}
+
 function resolveNetworkConfig(baseConfig, env = process.env) {
     const name = env.TEZFIN_NETWORK_PROFILE || baseConfig.networkProfile;
+    const hasOverrides = env.TEZFIN_MICHELSON_RPC !== undefined || env.TEZFIN_EVM_RPC !== undefined;
+    if (hasOverrides && !(typeof name === 'string' && name.startsWith('etherlink-'))) {
+        throw new Error('TEZFIN_MICHELSON_RPC and TEZFIN_EVM_RPC require an explicit Etherlink profile');
+    }
     if (name === undefined || name === null) return { ...baseConfig };
     const profile = getNetworkProfile(name);
-    return name.startsWith('etherlink-')
-        ? { ...baseConfig, ...profile }
-        : { ...baseConfig, networkProfile: name };
+    if (!name.startsWith('etherlink-')) return { ...baseConfig, networkProfile: name };
+    const sameProfile = baseConfig.networkProfile === name;
+    return {
+        ...baseConfig, ...profile,
+        tezosNode: validateRpcUrl(
+            env.TEZFIN_MICHELSON_RPC ?? (sameProfile ? baseConfig.tezosNode : undefined) ?? profile.tezosNode,
+            'TEZFIN_MICHELSON_RPC',
+        ),
+        evmNode: validateRpcUrl(
+            env.TEZFIN_EVM_RPC ?? (sameProfile ? baseConfig.evmNode : undefined) ?? profile.evmNode,
+            'TEZFIN_EVM_RPC',
+        ),
+    };
 }
 
 function resolveManifestPath(networkProfile, env = process.env) {
@@ -61,4 +89,5 @@ function checkNetworkExpectation(expectedProfile, declaredProfile, chainId, tezo
 module.exports = {
     getNetworkProfile, resolveNetworkConfig, resolveManifestPath,
     checkNetworkExpectation, isActuallyMainnet, MAINNET_CHAIN_IDS,
+    validateRpcUrl,
 };
