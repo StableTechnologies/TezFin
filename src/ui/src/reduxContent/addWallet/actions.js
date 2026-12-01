@@ -13,7 +13,7 @@ import { captureWalletSession, assertWalletSession } from '../../util';
  */
 export const addWalletAction = (address, server, protocolAddresses, comptroller, markets, isCurrent = () => true) => async (dispatch) => {
     const session = await captureWalletSession(address);
-    const account = protocolAddresses === null
+    const account = !protocolAddresses || Object.keys(markets).length !== Object.keys(protocolAddresses.fTokens).length
         ? { address: session.address }
         : await TezosLendingPlatform.GetAccount(address, markets, comptroller, protocolAddresses, server);
     await assertWalletSession(session);

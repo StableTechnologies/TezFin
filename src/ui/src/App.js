@@ -30,8 +30,9 @@ const App = () => {
     const { account } = useSelector((state) => state.addWallet);
     const { server } = useSelector((state) => state.nodes.tezosNode);
     const { protocolAddresses, comptroller } = useSelector((state) => state.nodes);
-    const { markets } = useSelector((state) => state.market);
+    const { markets, error: marketError } = useSelector((state) => state.market);
     const [connectionError, setConnectionError] = useState('');
+    const [protocolError, setProtocolError] = useState('');
     const deploymentConfigured = isDeploymentConfigured();
 
     useEffect(() => {
@@ -40,7 +41,7 @@ const App = () => {
     }, [dispatch]);
 
     useEffect(() => {
-        dispatch(comptrollerAction(protocolAddresses, server));
+        dispatch(comptrollerAction(protocolAddresses, server)).catch((error) => setProtocolError(error.message));
     }, [dispatch, server, protocolAddresses]);
 
     useEffect(() => {
@@ -99,6 +100,8 @@ const App = () => {
             <Grid className="App">
                 <Nav />
                 {connectionError && <Alert severity="error">{connectionError}</Alert>}
+                {protocolError && <Alert severity="error">{protocolError}</Alert>}
+                {marketError && <Alert severity="error">Market data unavailable: {marketError}. Reload to retry.</Alert>}
                 <Switch>
                     <Route exact path="/dashboard">
                         <Header />

@@ -19,6 +19,12 @@ export enum Network {
     Mainnet = 'mainnet',
     Shadownet = 'shadownet',
     Previewnet = 'tezosx-previewnet',
+    EtherlinkMainnet = 'etherlink-mainnet',
+    EtherlinkShadownet = 'etherlink-shadownet',
+}
+
+export function isEtherlinkNetwork(network: string): boolean {
+    return network === Network.EtherlinkMainnet || network === Network.EtherlinkShadownet;
 }
 
 /*
@@ -41,7 +47,7 @@ export interface SupplyMarket {
     rate: bigInt.BigNumber;
     balance: bigInt.BigInteger;
     balanceUnderlying: BigNumber;
-    balanceUsd: bigInt.BigInteger;
+    balanceUsd: bigInt.BigInteger | null;
     collateral: boolean;
 }
 
@@ -53,9 +59,9 @@ export interface SupplyMarket {
 export interface BorrowMarket {
     rate: bigInt.BigInteger;
     balanceUnderlying: bigInt.BigInteger;
-    balanceUsd: bigInt.BigInteger;
+    balanceUsd: bigInt.BigInteger | null;
     liquidityUnderlying: bigInt.BigInteger;
-    liquidityUsd: bigInt.BigInteger;
+    liquidityUsd: bigInt.BigInteger | null;
     outstandingLoan: bigInt.BigInteger;
 }
 
@@ -124,6 +130,7 @@ export interface UnderlyingAsset {
     address?: string;
     balancesMapId?: number;
     tokenId?: number;
+    nacHelper?: string;
 }
 
 /*
@@ -138,7 +145,7 @@ export interface UnderlyingAssetMetadata {
     name: string;
     underlying: UnderlyingAsset;
     administrator: string;
-    price: bigInt.BigInteger;
+    price: bigInt.BigInteger | null;
 }
 
 /*
@@ -175,13 +182,15 @@ export interface Market {
     address: string;
     asset: UnderlyingAssetMetadata;
     cash: bigInt.BigInteger;
-    cashUsd: bigInt.BigInteger;
+    cashUsd: bigInt.BigInteger | null;
     supply: MarketData;
     borrow: MarketData;
     available: BigNumber;
     dailyInterestPaid: bigInt.BigInteger;
     reserves: bigInt.BigInteger;
-    currentPrice: bigInt.BigInteger;
+    currentPrice: bigInt.BigInteger | null;
+    priceError?: string;
+    supplyCap?: bigInt.BigInteger;
     reserveFactor: number;
     collateralFactor: number;
     isListed: boolean;
@@ -211,9 +220,9 @@ export interface Account {
     address: string;
     underlyingBalances: { [asset: string]: BigNumber };
     marketBalances: FToken.BalanceMap;
-    totalSupplyingUsd: bigInt.BigInteger;
-    totalCollateralUsd: bigInt.BigInteger;
-    totalLoanUsd: bigInt.BigInteger;
+    totalSupplyingUsd: bigInt.BigInteger | null;
+    totalCollateralUsd: bigInt.BigInteger | null;
+    totalLoanUsd: bigInt.BigInteger | null;
     health: number;
     rate: number;
 }

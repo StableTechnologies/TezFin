@@ -171,7 +171,7 @@ const SuppliedTokenTable = (props) => {
                                                     ).replace(/\.?0+$/, '')} ${data.title}`}
                                                 </Typography>
                                                 <Typography className={classes.tooltipSecondaryText}>
-                                                    {recoveryMode
+                                                    {recoveryMode || data.priceAvailable === false
                                                         ? 'Unavailable'
                                                         : <>{'$'}{data.balanceUnderlying > 0
                                                             ? nFormatter(
@@ -208,7 +208,7 @@ const SuppliedTokenTable = (props) => {
                                     </LightTooltip>
                                     <br />
                                     <span className={classes.faintFont}>
-                                        {recoveryMode
+                                        {recoveryMode || data.priceAvailable === false
                                             ? 'Unavailable'
                                             : <>{'$'}{data.balanceUnderlying > 0
                                                 ? nFormatter(

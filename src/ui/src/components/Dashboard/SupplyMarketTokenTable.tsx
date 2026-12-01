@@ -111,7 +111,7 @@ const SupplyMarketTokenTable = (props) => {
                                         </span>{' '}
                                         <br />
                                         <span className={classes.faintFont}>
-                                            {recoveryMode
+                                            {recoveryMode || data.priceAvailable === false
                                                 ? 'Unavailable'
                                                 : <>{'$'}{data.walletBalance > 0
                                                     ? nFormatter(

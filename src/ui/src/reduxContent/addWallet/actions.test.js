@@ -4,6 +4,8 @@ import { addWalletAction, disconnectWalletAction } from './actions';
 import { GET_ACCOUNT } from './types';
 jest.mock('tezoslendingplatformjs', () => ({ TezosLendingPlatform: { GetAccount: jest.fn() } }));
 jest.mock('../../util', () => ({ captureWalletSession: jest.fn(), assertWalletSession: jest.fn() }));
+const addresses = { fTokens: { XTZ: 'market' } };
+const markets = { XTZ: {} };
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -21,19 +23,19 @@ test('restores wallet identity without fabricating balances or querying unconfig
 });
 test('loads only the matching wallet account', async () => {
     const dispatch = jest.fn();
-    await addWalletAction('account-a', 'rpc', {}, {}, {})(dispatch);
+    await addWalletAction('account-a', 'rpc', addresses, {}, markets)(dispatch);
     expect(captureWalletSession).toHaveBeenCalledWith('account-a');
     expect(dispatch).toHaveBeenCalledWith({ type: GET_ACCOUNT, payload: expect.objectContaining({ address: 'account-a' }) });
 });
 test('does not publish a balance response superseded by a newer request', async () => {
     const dispatch = jest.fn();
-    await addWalletAction('account-a', 'rpc', {}, {}, {}, () => false)(dispatch);
+    await addWalletAction('account-a', 'rpc', addresses, {}, markets, () => false)(dispatch);
     expect(dispatch).not.toHaveBeenCalled();
 });
 test('does not restore stale balances after the wallet session changes', async () => {
     const dispatch = jest.fn();
     assertWalletSession.mockRejectedValue(new Error('changed'));
-    await expect(addWalletAction('account-a', 'rpc', {}, {}, {})(dispatch)).rejects.toThrow('changed');
+    await expect(addWalletAction('account-a', 'rpc', addresses, {}, markets)(dispatch)).rejects.toThrow('changed');
     expect(dispatch).not.toHaveBeenCalled();
 });
 test('disconnect clears address and balances', async () => {

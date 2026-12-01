@@ -4,11 +4,6 @@ const registry = require('../../../deploy/network_profiles.json');
 const originalFetch = global.fetch;
 const originalEnvironment = process.env.REACT_APP_ENV;
 
-jest.mock('tezoslendingplatformjs', () => ({
-    AssetType: {}, mainnetAddresses: { underlying: {} }, testnetAddresses: { underlying: {} },
-    previewnetAddresses: { underlying: {} }
-}));
-
 afterEach(() => {
     global.fetch = originalFetch;
     if (originalEnvironment === undefined) delete process.env.REACT_APP_ENV;
@@ -27,13 +22,28 @@ test.each(['etherlink-mainnet', 'etherlink-shadownet'])('%s uses the public depl
     expect(config.evmExplorer).toBe(expected.evmExplorer);
 });
 
-test.each(['etherlink-mainnet', 'etherlink-shadownet'])('%s keeps deployment explicitly unconfigured without loading L1 market addresses', (profile) => {
-    process.env.REACT_APP_ENV = profile;
+test('Etherlink Mainnet stays unconfigured without loading L1 market addresses', () => {
+    process.env.REACT_APP_ENV = 'etherlink-mainnet';
     jest.isolateModules(() => {
         const { getAddresses, tokens, isDeploymentConfigured } = require('./components/Constants');
         expect(getAddresses()).toBeNull();
         expect(tokens).toEqual([]);
         expect(isDeploymentConfigured()).toBe(false);
+    });
+});
+
+test('Etherlink Shadownet selects only its deployed native markets and ERC-20 underlying', () => {
+    process.env.REACT_APP_ENV = 'etherlink-shadownet';
+    jest.isolateModules(() => {
+        const { getAddresses, tokens, isDeploymentConfigured } = require('./components/Constants');
+        const { TokenStandard, mainnetAddresses, testnetAddresses } = require('tezoslendingplatformjs');
+        const addresses = getAddresses();
+        expect(addresses.chainId).toBe(getNetworkConfig('etherlink-shadownet').infra.chainId);
+        expect(addresses.comptroller).not.toBe(mainnetAddresses.comptroller);
+        expect(addresses.comptroller).not.toBe(testnetAddresses.comptroller);
+        expect(tokens.map((token) => token.assetType)).toEqual(['XTZ', 'USDT']);
+        expect(addresses.underlying.USDT.tokenStandard).toBe(TokenStandard.ERC20);
+        expect(isDeploymentConfigured()).toBe(true);
     });
 });
 

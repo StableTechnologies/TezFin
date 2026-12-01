@@ -10,6 +10,7 @@ import bigInt from 'big-integer';
 import Decimal from 'decimal.js';
 import { blocksPerMinute } from './const';
 import log from 'loglevel';
+import { ERC20Nac } from './ERC20Nac';
 
 export namespace FToken {
 
@@ -57,6 +58,8 @@ export namespace FToken {
             const toolkit = getToolkit(server);
             const balance = await toolkit.tz.getBalance(fTokenAddress);
             currentCash = bigInt(balance.toString());
+        } else if (underlying.tokenStandard === TokenStandard.ERC20) {
+            currentCash = await ERC20Nac.GetBalance(underlying, fTokenAddress, server);
         } else {
             currentCash = await getUnderlyingBalance(underlying, fTokenAddress, server);
         }
@@ -93,9 +96,9 @@ export namespace FToken {
         assetType: AssetType;
         approvals?: { [address: string]: bigInt.BigInteger };
         supplyBalanceUnderlying: bigInt.BigInteger;
-        supplyBalanceUsd?: bigInt.BigInteger;
+        supplyBalanceUsd?: bigInt.BigInteger | null;
         loanBalanceUnderlying: bigInt.BigInteger;
-        loanBalanceUsd?: bigInt.BigInteger;
+        loanBalanceUsd?: bigInt.BigInteger | null;
         collateral?: boolean;
         loanPrincipal: bigInt.BigInteger;
         loanInterestIndex: bigInt.BigInteger;
@@ -112,6 +115,7 @@ export namespace FToken {
         currentIndex: bigInt.BigInteger,
         fTokenAddress: string,
         server: string,
+        strict = false,
     ): Promise<Balance> {
         try {
             const contract = await getContract(server, fTokenAddress);
@@ -121,17 +125,17 @@ export namespace FToken {
             let borrowPrincipal = bigInt(0);
             let borrowIndex = bigInt(0);
 
-            // Read ledger (supply balance)
+            // CERC20 storage omits field annotations; Taquito then exposes the same pairs positionally.
             const ledgerEntry = await storage.ledger.get(account);
             if (ledgerEntry) {
-                supplyBalance = bigInt(ledgerEntry.balance.toString());
+                supplyBalance = bigInt((ledgerEntry.balance ?? ledgerEntry[1]).toString());
             }
 
             // Read borrows
             const borrowEntry = await storage.borrows.get(account);
             if (borrowEntry) {
-                borrowPrincipal = bigInt(borrowEntry.principal.toString());
-                borrowIndex = bigInt(borrowEntry.interestIndex.toString());
+                borrowPrincipal = bigInt((borrowEntry.principal ?? borrowEntry[1]).toString());
+                borrowIndex = bigInt((borrowEntry.interestIndex ?? borrowEntry[0]).toString());
             }
 
             return {
@@ -144,6 +148,7 @@ export namespace FToken {
                 loanInterestIndex: borrowIndex,
             };
         } catch (e) {
+            if (strict) throw e;
             return {
                 assetType,
                 supplyBalanceUnderlying: bigInt(0),
@@ -174,8 +179,8 @@ export namespace FToken {
 
     // --- Pure math functions ---
 
-    export function GetCash(_storage: Storage): bigInt.BigInteger {
-        return bigInt(0);
+    export function GetCash(storage: Storage): bigInt.BigInteger {
+        return storage.currentCash;
     }
 
     export function applyExchangeRate(ftokenBalance: bigInt.BigInteger, storage: Storage): BigNumber {

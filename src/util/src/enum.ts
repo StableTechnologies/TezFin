@@ -21,4 +21,5 @@ export enum TokenStandard {
     FA12,
     FA2,
     FA12_PACKED,
+    ERC20,
 }

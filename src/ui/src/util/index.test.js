@@ -86,6 +86,23 @@ test('estimates limits, sends once, and waits for one confirmation', async () =>
     expect(mockConfirmation).toHaveBeenCalledWith(1);
 });
 
+test('Etherlink requires every included batch operation and internal callback to have applied', async () => {
+    const app = load('etherlink-shadownet');
+    const applied = { metadata: { operation_result: { status: 'applied' } } };
+    const confirmation = jest.fn(async () => ({ completed: true }));
+    const receipt = jest.fn(async () => [applied, { metadata: { operation_result: { status: 'failed' } } }]);
+    const operation = { confirmation, operationResults: receipt };
+    expect((await app.verifyTransaction(operation)).error.message).toMatch('did not apply');
+    receipt.mockResolvedValueOnce([{
+        metadata: { operation_result: { status: 'applied' }, internal_operation_results: [{ result: { status: 'failed' } }] }
+    }]);
+    expect((await app.verifyTransaction(operation)).error.message).toMatch('did not apply');
+    receipt.mockResolvedValueOnce([applied, applied]);
+    expect((await app.verifyTransaction(operation)).confirm).toEqual({ completed: true });
+    confirmation.mockResolvedValueOnce(undefined);
+    expect((await app.verifyTransaction(operation)).error.message).toMatch('not been confirmed');
+});
+
 test('refuses a batch after a wallet account change', async () => {
     const app = load();
     const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);

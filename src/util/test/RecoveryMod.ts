@@ -191,7 +191,7 @@ describe('oracle failures', () => {
             'tz1-user',
         );
 
-        expect(markets[AssetType.XTZ].currentPrice.toString()).to.equal('0');
+        expect(markets[AssetType.XTZ].currentPrice?.toString()).to.equal('0');
         expect(entrypoints(redeemOperations)).to.deep.equal(['accrueInterest', 'redeem']);
         expect(entrypoints(repayOperations)).to.deep.equal(['accrueInterest', 'repayBorrow']);
     });
@@ -210,6 +210,26 @@ describe('oracle failures', () => {
         }
 
         expect(thrown).to.equal(oracleError);
+    });
+
+    it('keeps Etherlink native market data but marks missing prices and USD liquidity as unavailable, not zero', async () => {
+        const addresses = protocolAddresses(false);
+        addresses.network = Network.EtherlinkShadownet;
+        addresses.fTokens = { [AssetType.XTZ]: fXTZ };
+        addresses.fTokensReverse = { [fXTZ]: AssetType.XTZ };
+        addresses.interestRateModel = { [AssetType.XTZ]: 'KT1-rate-model' };
+        const markets = await TezosLendingPlatform.GetMarkets(comptrollerStorage, addresses, 'https://rpc.example');
+        expect(markets.XTZ.currentPrice).to.equal(null);
+        expect(markets.XTZ.cashUsd).to.equal(null);
+        expect(markets.XTZ.priceError).to.equal('oracle unavailable');
+        expect(markets.XTZ.cash.toString()).to.equal('100');
+        expect(markets.XTZ.available.toString()).to.equal('100');
+    });
+
+    it('decodes packed Michelson FAILWITH strings from oracle view errors', () => {
+        const raw = new Error('InterpretError(FailedWith { ty: 0x0368, with: 0x0100000016505954485f53544154494343414c4c5f4641494c4544 })');
+        expect(TezosLendingPlatform.describeOracleError(raw)).to.equal('PYTH_STATICCALL_FAILED');
+        expect(TezosLendingPlatform.describeOracleError(new Error('timeout'))).to.equal('timeout');
     });
 });
 

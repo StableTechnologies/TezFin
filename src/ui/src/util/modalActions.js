@@ -1,6 +1,18 @@
-import { TezosLendingPlatform } from 'tezoslendingplatformjs';
+import {
+    ERC20Nac, TokenStandard, TezosLendingPlatform, isEtherlinkNetwork
+} from 'tezoslendingplatformjs';
 
 import { evaluateTransaction } from './index';
+import { getNetworkConfig } from '../networkConfig';
+
+const server = getNetworkConfig().infra.tezosNode;
+
+const getSpenderAlias = (asset, addresses) => {
+    const token = addresses.underlying[asset];
+    return token.tokenStandard === TokenStandard.ERC20
+        ? ERC20Nac.ResolveAlias(token, addresses.fTokens[asset], server)
+        : undefined;
+};
 
 /**
  * This function is used to supply tokens to the market.
@@ -18,12 +30,18 @@ export const supplyTokenAction = async (tokenDetails, amount, close, setTokenTex
     close();
     setTokenText('supply');
     handleOpenInitialize();
-    const mint = TezosLendingPlatform.MintOpGroup(
-        mintPair,
-        protocolAddresses,
-        publicKeyHash
-    );
-    return evaluateTransaction(mint, publicKeyHash);
+    try {
+        const spenderAlias = await getSpenderAlias(tokenDetails.assetType, protocolAddresses);
+        const mint = TezosLendingPlatform.MintOpGroup(
+            mintPair,
+            protocolAddresses,
+            publicKeyHash,
+            spenderAlias
+        );
+        return evaluateTransaction(mint, publicKeyHash);
+    } catch (error) {
+        return { error };
+    }
 };
 
 /**
@@ -43,13 +61,20 @@ export const withdrawTokenAction = async (tokenDetails, amount, amountInUnderlyi
     setTokenText('withdraw');
     handleOpenInitialize();
     const collaterals = redeemPair.underlying;
-    const withdraw = TezosLendingPlatform.RedeemOpGroup(
-        redeemPair,
-        collaterals,
-        protocolAddresses,
-        publicKeyHash
-    );
-    return evaluateTransaction(withdraw, publicKeyHash);
+    try {
+        const debtFree = isEtherlinkNetwork(protocolAddresses.network)
+            && await TezosLendingPlatform.IsDebtFree(publicKeyHash, protocolAddresses, server);
+        const withdraw = TezosLendingPlatform.RedeemOpGroup(
+            redeemPair,
+            collaterals,
+            protocolAddresses,
+            publicKeyHash,
+            debtFree
+        );
+        return evaluateTransaction(withdraw, publicKeyHash);
+    } catch (error) {
+        return { error };
+    }
 };
 
 /**
@@ -94,12 +119,18 @@ export const repayBorrowTokenAction = async (tokenDetails, amount, close, setTok
     close();
     setTokenText('repay');
     handleOpenInitialize();
-    const repayBorrow = TezosLendingPlatform.RepayBorrowOpGroup(
-        repayBorrowPair,
-        protocolAddresses,
-        publicKeyHash
-    );
-    return evaluateTransaction(repayBorrow, publicKeyHash);
+    try {
+        const spenderAlias = await getSpenderAlias(tokenDetails.assetType, protocolAddresses);
+        const repayBorrow = TezosLendingPlatform.RepayBorrowOpGroup(
+            repayBorrowPair,
+            protocolAddresses,
+            publicKeyHash,
+            spenderAlias
+        );
+        return evaluateTransaction(repayBorrow, publicKeyHash);
+    } catch (error) {
+        return { error };
+    }
 };
 
 /**

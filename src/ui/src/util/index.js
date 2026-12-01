@@ -3,7 +3,9 @@ import { BeaconWallet } from '@taquito/beacon-wallet';
 import BigNumber from 'bignumber.js';
 import bigInt from 'big-integer';
 import createWalletSession from './walletSession';
-import { getNetworkConfig, getBeaconNetwork, assertConfiguredNetwork } from '../networkConfig';
+import {
+    getNetworkConfig, getBeaconNetwork, assertConfiguredNetwork, isEtherlinkProfile
+} from '../networkConfig';
 
 const config = getNetworkConfig();
 
@@ -93,7 +95,7 @@ export const evaluateTransaction = async (operations, expectedAddress) => {
             return { opGroup: batch };
         }
         // estimate each operation to get gas/storage/fee limits
-        const paramsWithKind = operations.map((op) => ({ ...op, kind: OpKind.TRANSACTION }));
+        const paramsWithKind = operations.map((op) => ({ ...op, source: session.address, kind: OpKind.TRANSACTION }));
         const estimates = await Tezos.estimate.batch(paramsWithKind);
         // apply estimates to operations
         const estimatedOps = operations.map((op, i) => ({
@@ -141,6 +143,18 @@ export const confirmTransaction = async (batch) => {
 export const verifyTransaction = async (op) => {
     try {
         const confirm = await op.confirmation(1);
+        if (isEtherlinkProfile(config.infra.network)) {
+            if (!confirm?.completed) { throw new Error('The operation has not been confirmed on-chain.'); }
+            const results = await op.operationResults();
+            if (!Array.isArray(results) || results.length === 0) { throw new Error('Operation receipt is unavailable.'); }
+            results.forEach((content) => {
+                const result = content.metadata?.operation_result;
+                const internal = content.metadata?.internal_operation_results || [];
+                if (result?.status !== 'applied' || internal.some((entry) => entry.result?.status !== 'applied')) {
+                    throw new Error(`Operation did not apply: ${JSON.stringify(content.metadata)}`);
+                }
+            });
+        }
         return { confirm };
     } catch (error) {
         return { error };

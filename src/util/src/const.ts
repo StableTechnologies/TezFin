@@ -221,4 +221,36 @@ export const blocksPerMinute: Record<Network, number> = {
   mainnet: 10,
   shadownet: 10,
   "tezosx-previewnet": 120,
+  "etherlink-mainnet": 10,
+  "etherlink-shadownet": 10,
+};
+
+export const etherlinkShadownetAddresses: ProtocolAddresses = {
+  network: Network.EtherlinkShadownet,
+  chainId: "NetXtLrzvQDobza",
+  comptroller: "KT1GcHAT7nDSNq4voHopeoLTJDVHCLHgovqb",
+  governance: "KT1J9jinQuAg8E45VtNXdkhEfc52CD2ayxLj",
+  oracle: "KT1MEMNuLd8YK5Xf1ZFQ3dJd1Cv2zWksNiuh",
+  fTokens: {
+    XTZ: "KT1XVStuZHjtbX73FtbMu52fghmLaRYTauT8",
+    USDT: "KT1ARhdShN61Wfj1g8o2bm5mUgRwV5SqvYsn",
+  },
+  fTokensReverse: {
+    KT1XVStuZHjtbX73FtbMu52fghmLaRYTauT8: AssetType.XTZ,
+    KT1ARhdShN61Wfj1g8o2bm5mUgRwV5SqvYsn: AssetType.USDT,
+  },
+  interestRateModel: {
+    XTZ: "KT1KNdGiW7nY5rnXREEFyPK4vaLya4AKE8Tr",
+    USDT: "KT1UEeES2J7pWVBvcEarTKqTFuXTNYpp7Dqi",
+  },
+  underlying: {
+    XTZ: { assetType: AssetType.XTZ, tokenStandard: TokenStandard.XTZ, decimals: 6 },
+    USDT: {
+      assetType: AssetType.USDT,
+      tokenStandard: TokenStandard.ERC20,
+      decimals: 6,
+      address: "0xcaF86109F34d74DE0e554FD5E652C412517374fb",
+      nacHelper: "KT1SpSL92qhWqhNneYCEX9C5dMdpugRwArxF",
+    },
+  },
 };

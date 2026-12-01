@@ -128,19 +128,18 @@ const BorrowMarketTokenTable = (props) => {
                                         </span>{' '}
                                         <br />
                                         <span className={classes.faintFont}>
-                                            $
-                                            {data.marketSize > 0
+                                            {data.priceAvailable === false ? 'Unavailable' : <>{'$'}{data.marketSize > 0
                                                 ? nFormatter(
                                                     decimalify(
                                                         (
-                                                            (data.marketSize - data.totalBorrowed)
+                                                            data.available
                                                               * data.usdPrice
                                                         ).toString(),
                                                         decimals[data.title],
                                                         decimals[data.title]
                                                     )
                                                 )
-                                                : '0.00'}
+                                                : '0.00'}</>}
                                         </span></>}
                                     </TableCell>
                                     <TableCell align="center" className={classes.clearFont}>
@@ -155,9 +154,9 @@ const BorrowMarketTokenTable = (props) => {
                                             size="medium"
                                             className={classes.borrowButton}
                                             onClick={() => handleClickMktModal(data)}
-                                            disabled={!data.isListed || data.borrowPaused}
+                                            disabled={!data.isListed || data.borrowPaused || data.valuationAvailable === false}
                                             title={
-                                                !data.isListed || data.borrowPaused
+                                                !data.isListed || data.borrowPaused || data.valuationAvailable === false
                                                     ? 'Borrowing is temporarily disabled for this market.'
                                                     : undefined
                                             }

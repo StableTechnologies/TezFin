@@ -63,7 +63,7 @@ const BorrowModal = (props) => {
     const handleCloseError = () => setErrorModal(false);
 
     const borrowToken = async () => {
-        if (!tokenDetails.isListed || tokenDetails.borrowPaused) {
+        if (!tokenDetails.isListed || tokenDetails.borrowPaused || tokenDetails.valuationAvailable === false) {
             return;
         }
         // eslint-disable-next-line no-shadow
@@ -212,7 +212,7 @@ const BorrowModal = (props) => {
                 close={handleCloseError}
                 token={tokenDetails.title}
                 tokenText={tokenText}
-                error={error}
+                error={evaluationError || confirmError || error}
                 errType={errType}
             />
             <DashboardModal

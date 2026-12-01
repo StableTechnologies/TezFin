@@ -74,7 +74,7 @@ const AllMarketModal = (props) => {
     };
 
     const borrowToken = async () => {
-        if (!tokenDetails.isListed || tokenDetails.borrowPaused) {
+        if (!tokenDetails.isListed || tokenDetails.borrowPaused || tokenDetails.valuationAvailable === false) {
             return;
         }
         // eslint-disable-next-line no-shadow
@@ -174,7 +174,7 @@ const AllMarketModal = (props) => {
             <InitializeModal open={openInitializeModal} close={handleCloseInitialize} />
             <PendingModal open={openPendingModal} close={handleClosePending} token={tokenDetails.title} tokenText={tokenText} response={response} />
             <SuccessModal open={openSuccessModal} close={handleCloseSuccess} token={tokenDetails.title} tokenText={tokenText} amount={amount} />
-            <ErrorModal open={openErrorModal} close={handleCloseError} token={tokenDetails.title} tokenText={tokenText} error={error} errType={errType} />
+            <ErrorModal open={openErrorModal} close={handleCloseError} token={tokenDetails.title} tokenText={tokenText} error={evaluationError || confirmError || error} errType={errType} />
             <DashboardModal
                 APYText={`${tokenDetails.title} Variable APY Rate`}
                 APYTextTwo="Borrow APY"

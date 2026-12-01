@@ -20,7 +20,9 @@ const Composition = (props) => {
     } = props;
 
     const { totalCollateral } = useSelector((state) => state.supplyComposition.supplyComposition);
-    const recoveryMode = isRecoveryMode() || !isDeploymentConfigured();
+    const { markets } = useSelector((state) => state.market);
+    const recoveryMode = isRecoveryMode() || !isDeploymentConfigured()
+        || Object.keys(markets).length === 0 || Object.values(markets).some((market) => market.currentPrice === null);
     let compositionContent = <Typography>Unavailable</Typography>;
     if (!recoveryMode && supplyBar) {
         compositionContent = <StackedBars composition={data} />;

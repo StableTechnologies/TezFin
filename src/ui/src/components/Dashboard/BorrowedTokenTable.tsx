@@ -141,7 +141,7 @@ const BorrowedTokenTable = (props) => {
                                                 ).replace(/\.?0+$/, '')} ${data.title}`}
                                             </Typography>
                                             <Typography className={classes.tooltipSecondaryText}>
-                                                {recoveryMode
+                                                {recoveryMode || data.priceAvailable === false
                                                     ? 'Unavailable'
                                                     : <>{'$'}{data.balanceUnderlying > 0
                                                         ? nFormatter(
@@ -178,7 +178,7 @@ const BorrowedTokenTable = (props) => {
                                     </LightTooltip>
                                     <br />
                                     <span className={classes.faintFont}>
-                                        {recoveryMode ? 'Unavailable' : <>{'$'}{nFormatter(
+                                        {recoveryMode || data.priceAvailable === false ? 'Unavailable' : <>{'$'}{nFormatter(
                                             decimalify(
                                                 (data.outstandingLoan * data.usdPrice).toString(),
                                                 decimals[data.title],

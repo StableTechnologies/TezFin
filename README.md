@@ -681,8 +681,9 @@ are not overwritten. This baseline does not claim that markets have been
 activated, liquidity supplied, `price_pusher` run, or live market E2E completed.
 Run the checker only after a successful export. An export/output error alone
 does not imply a failed deployment or require repeating on-chain transactions.
-Frontend ERC-20 approval/balance wiring and live market activation/testing remain
-separate steps, especially before opening Mainnet to users.
+The Shadownet dashboard uses this deployment's ERC-20/NAC balance and approval
+path. Live market activation/testing remains a separate step, especially before
+opening Mainnet to users.
 
 ### ERC-20 USDt market (Michelson lending, NAC underlying)
 
@@ -760,8 +761,9 @@ allowance routing, lending and reserve paths, callback/transfer rollback,
 reentrancy, alias validation and uint256 boundaries, including production
 Comptroller cap/snapshot checks with only test price/liquidity seeding. These are deterministic
 SmartPy integration tests, not a claim that the new contracts have been deployed
-or that the complete live market E2E has passed. Actual market deployment,
-frontend balance/approval composition and final live checks are subsequent work.
+or that the complete live market E2E has passed. The Shadownet frontend registry
+below points to the checked full deployment; final signed live checks remain
+operator-run work.
 Pyth updates remain the responsibility of upstream `price_pusher`.
 
 #### Deployment-wide read-only verification
@@ -1237,8 +1239,9 @@ This keeps the displayed borrower/collateral owner and signing account aligned.
 The application user remains the connected Michelson wallet. ERC-20 USDt is held
 at that user's kernel-resolved EVM alias; the separate CERC20 market's alias is
 the spender and custodian. Approvals must target that market alias, not a separate
-EVM wallet or the gateway. This identity foundation does not yet compose those
-NAC approval/registration operations in the frontend. price_pusher operates
+EVM wallet or the gateway. The frontend composes native alias registration,
+exact-amount NAC approvals and CERC20 mint/repay in one atomic batch, resetting
+allowance before approving and again after the market operation. price_pusher operates
 separately from users' supply/borrow/repay transactions.
 
 The Etherlink profile setup below uses this identity foundation. Existing L1 and
@@ -1270,17 +1273,35 @@ requiring a successful RPC query.
 L2 builds retain the original dashboard layout, navigation, composition panels,
 market tables and modal components. The same application uses the selected L2
 profile and Beacon custom network; there is no replacement network-only page.
-Until L2 contract addresses are configured, composition values show `Unavailable`,
-and tables show explicit empty
-states without market action buttons. The L2 registry is explicitly unconfigured
-(`null`), not a copy of L1 addresses; no contract or balance RPC is attempted.
-Wallet identity can still connect without fabricated account balances.
-Actual Michelson L2 market addresses and FA2 token actions are connected in a
-separate stage.
+Etherlink Shadownet selects the checked XTZ/CERC20 deployment in
+[`etherlinkShadownetAddresses`](src/util/src/const.ts), copied from
+`TezFinBuild/l2_runs/etherlink-shadownet-20261201-e2e/manifest.json`.
+It lists only XTZ and the selected 6-decimal mock USDt. Mainnet remains explicitly
+unconfigured (`null`), never a copy of L1 or Shadownet addresses. Legacy L1/Previewnet
+registries and FA1.2/FA2 token paths remain separate.
+
+The dashboard reads current market pauses/caps and native balances. ERC-20
+balances and allowance belong to kernel-resolved aliases, using Michelson views
+without unsupported `source`/`payer` fields. The owner alias is resolved with
+`ERC20Nac.ResolveAlias` (NAC helper view `resolveAlias`); the dashboard does not
+display it. Funding a separate EVM wallet does not fund this owner alias.
+
+Missing/stale Etherlink oracle prices are explicit `null` values (the reason is
+logged to the browser console), not zero prices or cached overrides. Native amounts and APYs remain
+visible; affected USD values, aggregate valuations, borrowing and collateral
+controls are unavailable. Supply does not require an oracle price. For withdrawals
+the frontend rereads every configured market's borrow principal: only a verified
+debt-free account can omit the oracle-dependent liquidity update. Contract pause,
+balance, cap and solvency checks still apply; a failed debt/balance read is not zero.
+Other networks retain their existing oracle-failure behavior.
+
+Confirmed transactions reload the on-chain market policy as well as balances/prices. Etherlink success notifications
+require all included manager operations and internal operations to be `applied`.
 
 From the repository root, after building the shared utility package:
 
 ```sh
+npm run build --prefix src/util
 npm run start:etherlink-shadownet --prefix src/ui
 # Or, for the Mainnet L2 profile:
 npm run start:etherlink-mainnet --prefix src/ui
@@ -1298,6 +1319,26 @@ Both use `REACT_APP_ENV` at **build/start time**; changing deployment
 Public endpoint changes belong in the browser profile and require a rebuild.
 Never put private keys, mnemonics or Pyth API tokens in `REACT_APP_*` variables:
 browser build-time values are public.
+
+For the first local UI E2E:
+
+1. Connect the native Michelson wallet on the custom **Etherlink Shadownet** RPC.
+2. The checked deployment is paused. Starting the frontend never changes those
+   flags; an operator must separately authorize test-only mint/redeem activation.
+   Keep borrowing, liquidation and global cToken transfers paused.
+3. Resolve the account's **owner alias** with `ERC20Nac.ResolveAlias` and fund it,
+   not the market spender or an unrelated EVM wallet. The selected mock's public `mint(address,uint256)` can
+   fund that alias; this is test funding, not issuer-backed collateral.
+4. Refresh, supply a small amount of XTZ/USDt, check wallet and supplied amounts,
+   then withdraw partially and fully. The USDt supply/repay batch handles
+   registration and exact allowance; there is no FA2 operator approval or EVM login.
+5. Check receipt status and balances after each wallet-signed operation. Supply
+   caps and the configured pauses remain authoritative. Restore test pauses and
+   rerun the configured/paused deployment checker after draining test deposits.
+
+Without a valid XTZ/USD feed this is cash-flow E2E, not proof of collateralized
+borrow/repay, liquidation or full lending E2E. No alternate feed is relabelled as
+XTZ and the frontend does not install an oracle override.
 
 The original `start`, `mainnet`, `previewnet` and `build` commands retain their
 legacy meaning. Unknown environment names fail rather than falling back to L1.

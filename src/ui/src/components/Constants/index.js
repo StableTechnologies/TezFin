@@ -1,5 +1,5 @@
 import {
-    AssetType, testnetAddresses, mainnetAddresses, previewnetAddresses
+    AssetType, testnetAddresses, mainnetAddresses, previewnetAddresses, etherlinkShadownetAddresses
 } from 'tezoslendingplatformjs';
 import fUSDtz from '../../assets/fusdtz.svg';
 import fXTZ from '../../assets/fXTZ.svg';
@@ -29,8 +29,9 @@ import fstXTZ from '../../assets/fstXTZ.svg';
 export const getAddresses = () => {
     switch (process.env.REACT_APP_ENV) {
     case 'etherlink-mainnet':
-    case 'etherlink-shadownet':
         return null;
+    case 'etherlink-shadownet':
+        return etherlinkShadownetAddresses;
     case 'shadownet':
         return testnetAddresses;
     case 'tezosx-previewnet':
@@ -109,7 +110,7 @@ export const tokens = addresses ? [
     // {
     //     title: 'WTZ', logo: wtz, fLogo: fWTZ, banner: 'WTZ', assetType: AssetType.WTZ // TODO:  update fToken for  WTZ
     // }
-].filter(Boolean) : [];
+].filter((token) => token && addresses.underlying[token.assetType]) : [];
 export const tokenColor = {
     XTZ: 'rgb(51,145,246)',
     USDtz: 'rgb(24,157,163)',
