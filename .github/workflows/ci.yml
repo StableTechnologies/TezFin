@@ -45,6 +45,9 @@ jobs:
       - name: "Check deploy pipeline wiring (compile targets, IRM config source, manifest path parity)"
         run: |
           python3 deploy/compile_targets/tests/test_deploy_pipeline_wiring.py
+      - name: "Compile full Etherlink deployments and verify SDK configuration payloads"
+        run: |
+          python3 deploy/compile_targets/tests/test_full_protocol_compile.py ~/smartpy-cli/SmartPy.sh
       - name: "Check mainnet governance payload"
         run: |
           python3 deploy/compile_targets/tests/test_mainnet_governance_payload.py

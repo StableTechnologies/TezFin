@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { TezosToolkit } = require('@taquito/taquito');
-const { validateContractAddress, validateKeyHash, ValidationResult } = require('@taquito/utils');
+const { validateContractAddress, validateKeyHash, validateOperation, ValidationResult } = require('@taquito/utils');
 const { verifyExistingContract, canonicalizeMicheline, withDeploymentLock } = require('./util.js');
 const { getNetworkProfile, checkNetworkExpectation, validateRpcUrl } = require('./network_profiles.js');
 const { checkRpcPair, evmRpc, rpcJson, michelsonBlock } = require('./rpc_pair.js');
@@ -307,18 +307,32 @@ async function checkDeployment(profile, manifestFile, checksFile, overrides = {}
             })) return;
             if (!await check('deployment-journal', () => {
                 const file = path.join(path.dirname(manifestPath), 'deployment-state.json');
-                if (!fs.existsSync(file)) return { present: false };
-                const loaded = evidence(file);
-                for (const [name, stage] of Object.entries(loaded.value)) {
-                    const spec = specs.get(name);
-                    if (!spec || stage.status !== 'deployed' || stage.address !== spec.address || stage.artifact?.preview === true) {
-                        throw new Error(`Unresolved or mismatched journal stage ${name}`);
+                const details = { present: fs.existsSync(file) };
+                if (details.present) {
+                    const loaded = evidence(file);
+                    details.sha256 = loaded.sha256;
+                    for (const [name, stage] of Object.entries(loaded.value)) {
+                        const spec = specs.get(name);
+                        if (!spec || stage.status !== 'deployed' || stage.address !== spec.address || stage.artifact?.preview === true) {
+                            throw new Error(`Unresolved or mismatched journal stage ${name}`);
+                        }
+                        if (stage.artifact && spec.files &&
+                            (stage.artifact.contractSha256 !== spec.files.contractSha256 ||
+                             stage.artifact.storageSha256 !== spec.files.storageSha256)) throw new Error(`${name} journal artifact hashes differ`);
                     }
-                    if (stage.artifact && spec.files &&
-                        (stage.artifact.contractSha256 !== spec.files.contractSha256 ||
-                         stage.artifact.storageSha256 !== spec.files.storageSha256)) throw new Error(`${name} journal artifact hashes differ`);
                 }
-                return { present: true, sha256: loaded.sha256 };
+                const configurationFile = path.join(path.dirname(manifestPath), 'configuration-state.json');
+                if (fs.existsSync(configurationFile)) {
+                    const loaded = evidence(configurationFile);
+                    const stages = loaded.value?.stages;
+                    if (!stages || typeof stages !== 'object' || Array.isArray(stages) ||
+                        Object.values(stages).some((stage) => stage.status !== 'confirmed' ||
+                            validateOperation(stage.operationHash ?? '') !== ValidationResult.VALID)) {
+                        throw new Error('Unresolved or invalid configuration journal');
+                    }
+                    details.configurationSha256 = loaded.sha256;
+                }
+                return details;
             })) return;
             let snapshot;
             if (!await check('rpc', async () => {
@@ -398,4 +412,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { checkDeployment, main };
+module.exports = { checkDeployment, assertState, main };

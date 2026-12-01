@@ -21,6 +21,7 @@
     "deploy": "node deploy.js",
     "deploy:e2e": "node deploy_e2e.js",
     "deploy:l2-core": "node etherlink_core.js",
+    "deploy:l2": "node etherlink_core.js",
     "estimate:origination": "node estimate_origination.js",
     "measure:origination-size": "node measure_origination_size.js",
     "prepare:deploy": "node prepare.js",

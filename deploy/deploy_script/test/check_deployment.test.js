@@ -371,6 +371,21 @@ test('public EVM account references cannot hide contracts from deployment covera
     const report = await f.run();
     assert.equal(report.checks.find((item) => item.name === 'accounts').status, 'FAIL');
 });
+test('a configuration journal cannot be ignored while an operation is unresolved', async (t) => {
+    const f = fixture(t);
+    const file = path.join(f.directory, 'configuration-state.json');
+    write(file, { intent: 'test-intent', stages: { setting: { status: 'injected' } } });
+    const report = await f.run();
+    assert.equal(report.status, 'FAIL');
+    assert.match(report.checks.find((item) => item.name === 'deployment-journal').error, /configuration journal/);
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.reads.length, 0);
+    write(file, { intent: 'test-intent', stages: { setting: {
+        status: 'confirmed', operationHash: 'op4Jv8xz8HwhCdbHsM1sWEAihGTS2jHGFkp6Mj1mvb1FD2zUB3U',
+    } } });
+    assert.equal((await f.run()).status, 'PASS');
+});
+
 test('reports persist results, protect inputs and locks, and the CLI exits nonzero without signing credentials', async (t) => {
     const f = fixture(t);
     const output = path.join(f.directory, 'result.json');

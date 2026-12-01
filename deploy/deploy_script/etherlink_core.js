@@ -5,11 +5,12 @@ const { execFileSync } = require('node:child_process');
 const { TezosToolkit } = require('@taquito/taquito');
 const { validateKeyHash, validateContractAddress, validateOperation, ValidationResult } = require('@taquito/utils');
 const {
-    config, createTezosClient, deployMichelsonContract, verifyExistingContract, michelineScriptEqual, withDeploymentLock,
+    config, createTezosClient, deployMichelsonContract, verifyExistingContract, michelineScriptEqual, withDeploymentLock, BeforeBroadcastError,
 } = require('./util.js');
 const { getNetworkProfile, checkNetworkExpectation, resolveNetworkConfig, validateRpcUrl } = require('./network_profiles.js');
 const { assertNetwork } = require('./assert_network.js');
 const { measureOriginationSize, resolveArtifactPaths, DEFAULT_MAX_TOTAL_BYTES } = require('./measure_origination_size.js');
+const protocol = require('./etherlink_protocol.js');
 
 const ROOT = path.resolve(__dirname, '../..');
 const TARGETS = ['TezFinOracle', 'Governance', 'Comptroller'];
@@ -43,6 +44,7 @@ function riskValue(value, field, minimum, maximum) {
 }
 
 function validateManifest(manifest) {
+    if (manifest.DeploymentScope === 'FULL_PROTOCOL') return protocol.validateManifest(manifest);
     const profile = manifest.networkProfile;
     if (!['etherlink-mainnet', 'etherlink-shadownet'].includes(profile)) {
         throw new Error('Select etherlink-mainnet or etherlink-shadownet explicitly');
@@ -85,8 +87,9 @@ function validateManifest(manifest) {
     return network;
 }
 
-function selectedTargets(target = 'core') {
-    if (target === 'core') return TARGETS;
+function selectedTargets(target, manifest) {
+    if (manifest?.DeploymentScope === 'FULL_PROTOCOL') return protocol.selectedTargets(target);
+    if (target === undefined || target === 'core') return TARGETS;
     if (!TARGETS.includes(target)) throw new Error(`Unknown core target: ${target}`);
     return [target];
 }
@@ -99,6 +102,12 @@ function requireRisk(manifest, targets) {
 }
 
 function createManifest(profile, source, options = {}) {
+    if (options.parameters && options.scope !== 'full') throw new Error('--parameters requires --scope full');
+    if (options.scope === 'full' &&
+        ((options['close-factor-mantissa'] !== undefined && options['close-factor-mantissa'] !== '500000000000000000') ||
+         (options['liquidation-incentive-mantissa'] !== undefined && options['liquidation-incentive-mantissa'] !== '1050000000000000000'))) {
+        throw new Error('Full protocol liquidation parameters must match the agreed policy');
+    }
     const network = resolveNetworkConfig(config, { ...process.env, TEZFIN_NETWORK_PROFILE: profile });
     const manifest = {
         networkProfile: profile, chainId: network.chainId, evmChainId: network.evmChainId,
@@ -110,11 +119,14 @@ function createManifest(profile, source, options = {}) {
             liquidationIncentiveMantissa: options['liquidation-incentive-mantissa'] ?? null,
         },
     };
-    validateManifest(manifest);
-    return manifest;
+    const selected = options.scope === 'full' ? protocol.extendManifest(manifest, options.parameters) : manifest;
+    if (options.scope !== undefined && !['core', 'full'].includes(options.scope)) throw new Error('scope must be core or full');
+    validateManifest(selected);
+    return selected;
 }
 
 function artifactBinding(manifest, target) {
+    if (manifest.DeploymentScope === 'FULL_PROTOCOL') return protocol.binding(manifest, target);
     return {
         networkProfile: manifest.networkProfile, chainId: manifest.chainId,
         OriginatorAddress: manifest.OriginatorAddress,
@@ -127,6 +139,16 @@ function artifactBinding(manifest, target) {
 
 function plan(manifest) {
     validateManifest(manifest);
+    if (manifest.DeploymentScope === 'FULL_PROTOCOL') return {
+        scope: 'FULL_PROTOCOL', networkProfile: manifest.networkProfile, order: protocol.TARGETS,
+        rpcEndpoints: { michelson: manifest.network, evm: manifest.evmNode },
+        administrator: manifest.OriginatorAddress, marketActivation: 'NOT_INCLUDED_ALL_MARKETS_PAUSED',
+        missingInputs: protocol.missing(manifest.ProtocolParameters), approvalDigest: protocol.approvalDigest(manifest),
+        parametersApproved: manifest.CoreRiskParametersApproved,
+        liquidation: manifest.CoreRiskParameters, parameters: manifest.ProtocolParameters,
+        externalContracts: { USDt: manifest.USDt, PythCore: manifest.PythCore },
+        contracts: Object.fromEntries(protocol.TARGETS.map((target) => [target, manifest[target] ?? null])),
+    };
     return {
         scope: 'CORE_ONLY', networkProfile: manifest.networkProfile,
         rpcEndpoints: { michelson: manifest.network, evm: manifest.evmNode ?? getNetworkProfile(manifest.networkProfile).evmNode },
@@ -145,8 +167,11 @@ async function compileTarget(manifest, target, runDir, preview = false) {
     validateManifest(manifest);
     requireRisk(manifest, [target]);
     const inputs = { ...manifest };
-    if (target === 'Comptroller') {
-        for (const dependency of ['Governance', 'TezFinOracle']) {
+    const full = manifest.DeploymentScope === 'FULL_PROTOCOL';
+    if (full) protocol.requireCompileInputs(manifest, target);
+    const dependencies = full ? (protocol.DEPENDENCIES[target] ?? []) : target === 'Comptroller' ? ['Governance', 'TezFinOracle'] : [];
+    if (dependencies.length) {
+        for (const dependency of dependencies) {
             if (!inputs[dependency]) {
                 if (!preview) throw new Error(`Deploy ${dependency} before compiling Comptroller for origination`);
                 inputs[dependency] = PLACEHOLDER;
@@ -158,9 +183,9 @@ async function compileTarget(manifest, target, runDir, preview = false) {
     writeJson(inputFile, inputs);
     const output = path.join(directory, 'compiled');
     const smartpy = process.env.SMARTPY_CLI || path.join(process.env.HOME, 'smartpy-cli/SmartPy.sh');
-    const flags = target === 'Comptroller' ? ['--erase-comments', '--erase-var-annots', '--initial-cast'] : [];
+    const flags = ['Comptroller', 'CXTZ'].includes(target) ? ['--erase-comments', '--erase-var-annots', '--initial-cast'] : [];
     execFileSync(smartpy, [
-        'compile', 'deploy/compile_targets/CompileEtherlinkCore.py', output,
+        'compile', full ? 'deploy/compile_targets/CompileEtherlinkProtocol.py' : 'deploy/compile_targets/CompileEtherlinkCore.py', output,
         '--protocol', 'kathmandu', ...flags,
     ], {
         cwd: ROOT, stdio: 'inherit',
@@ -196,6 +221,7 @@ function artifactFiles(artifact, target, runDir, manifest) {
 }
 
 async function verifyCore(tezos, manifest, target, files) {
+    if (manifest.DeploymentScope === 'FULL_PROTOCOL') return protocol.verifyTarget(tezos, manifest, target, files);
     await verifyExistingContract(tezos, manifest[target], files.code, files.storage, target);
     if (target === 'Comptroller') {
         const storage = await (await tezos.contract.at(manifest[target])).storage();
@@ -208,6 +234,7 @@ async function verifyCore(tezos, manifest, target, files) {
 }
 
 function requireTestnetWrite(manifest) {
+    if (manifest.DeploymentScope === 'FULL_PROTOCOL') return protocol.requireWrite(manifest);
     validateManifest(manifest);
     if (manifest.networkProfile !== 'etherlink-shadownet') {
         throw new Error('Etherlink Mainnet writes remain blocked pending market/risk approval and L2 production preflight');
@@ -223,7 +250,7 @@ function requireTestnetWrite(manifest) {
 }
 
 async function deployCore(manifest, runDir, targets, overrides = {}) {
-    const services = { compileTarget, createTezosClient, deployMichelsonContract, verifyCore, ...overrides };
+    const services = { compileTarget, createTezosClient, deployMichelsonContract, verifyCore, preflight: protocol.preflight, ...overrides };
     requireTestnetWrite(manifest);
     requireRisk(manifest, targets);
     const stateFile = path.join(runDir, 'deployment-state.json');
@@ -231,11 +258,18 @@ async function deployCore(manifest, runDir, targets, overrides = {}) {
     if (Object.values(state).some((stage) => stage.status === 'submitting' || stage.status === 'injected')) {
         throw new Error('A previous origination may be submitted; run recover before any new origination');
     }
+    const full = manifest.DeploymentScope === 'FULL_PROTOCOL';
+    if (full) {
+        if (Object.keys(state).some((target) => !protocol.TARGETS.includes(target))) throw new Error('Unexpected non-protocol deployment journal stage');
+        if (Object.values(state).some((stage) => !['prepared', 'submitting', 'injected', 'deployed'].includes(stage.status))) throw new Error('Invalid protocol deployment journal status');
+        protocol.assertNoPendingConfiguration(runDir, manifest);
+        writeJson(path.join(runDir, 'rpc-preflight.json'), await services.preflight(manifest));
+    }
     const { tezos, publicKeyHash, chainId } = await services.createTezosClient();
     checkNetworkExpectation(manifest.networkProfile, manifest.networkProfile, chainId, manifest.network);
     if (publicKeyHash !== manifest.OriginatorAddress) throw new Error('Signing account does not match OriginatorAddress');
     // Verify dependencies too, even when only Comptroller was requested.
-    for (const target of TARGETS) {
+    for (const target of full ? protocol.TARGETS : TARGETS) {
         if (state[target]?.status === 'deployed' && state[target].address !== manifest[target]) {
             throw new Error(`${target} manifest address does not match the deployment journal`);
         }
@@ -254,11 +288,20 @@ async function deployCore(manifest, runDir, targets, overrides = {}) {
         const files = artifactFiles(artifact, target, runDir, manifest);
         state[target] = { status: 'submitting', artifact };
         writeJson(stateFile, state);
-        const address = await services.deployMichelsonContract(tezos, files.code, files.storage, target, (operationHash) => {
-            state[target].status = 'injected';
-            state[target].operationHash = operationHash;
-            writeJson(stateFile, state);
-        });
+        let address;
+        try {
+            address = await services.deployMichelsonContract(tezos, files.code, files.storage, target, (operationHash) => {
+                state[target].status = 'injected';
+                state[target].operationHash = operationHash;
+                writeJson(stateFile, state);
+            }, full ? manifest.ProtocolParameters.writeLimits : undefined);
+        } catch (error) {
+            if (error instanceof BeforeBroadcastError) {
+                state[target].status = 'prepared';
+                writeJson(stateFile, state);
+            }
+            throw error;
+        }
         manifest[target] = address;
         await services.verifyCore(tezos, manifest, target, files);
         writeJson(path.join(runDir, 'manifest.json'), manifest);
@@ -266,14 +309,14 @@ async function deployCore(manifest, runDir, targets, overrides = {}) {
         state[target].address = address;
         writeJson(stateFile, state);
     }
-    console.log('[INFO] Requested core targets deployed/verified; no markets, feeds or risk approvals were activated');
+    console.log('[INFO] Requested targets deployed/verified; no market was unpaused');
 }
 
 async function recoverCore(manifest, runDir, options, overrides = {}) {
     const services = { createToolkit: (rpc) => new TezosToolkit(rpc), verifyCore, ...overrides };
     validateManifest(manifest);
-    const target = selectedTargets(options.target)[0];
-    if (options.target === undefined || options.target === 'core') throw new Error('recover requires --target with one core contract');
+    const target = selectedTargets(options.target, manifest)[0];
+    if (options.target === undefined || ['core', 'all'].includes(options.target)) throw new Error('recover requires --target with one contract');
     const stateFile = path.join(runDir, 'deployment-state.json');
     const state = readJson(stateFile);
     const stage = state[target];
@@ -305,7 +348,7 @@ async function recoverCore(manifest, runDir, options, overrides = {}) {
 
 function parseArgs(argv) {
     const [command, ...args] = argv;
-    const allowed = new Set(['run-dir', 'profile', 'source', 'target', 'close-factor-mantissa', 'liquidation-incentive-mantissa', 'operation-hash', 'block']);
+    const allowed = new Set(['run-dir', 'profile', 'source', 'target', 'close-factor-mantissa', 'liquidation-incentive-mantissa', 'operation-hash', 'block', 'scope', 'parameters', 'stage']);
     const options = {};
     for (let i = 0; i < args.length; i += 2) {
         const key = args[i].replace(/^--/, '');
@@ -314,9 +357,10 @@ function parseArgs(argv) {
         }
         options[key] = args[i + 1];
     }
-    if (!['prepare', 'plan', 'compile', 'deploy', 'recover'].includes(command) || !options['run-dir']) {
-        throw new Error('Usage: etherlink_core.js prepare|plan|compile|deploy|recover --run-dir PATH [options]');
+    if (!['prepare', 'plan', 'compile', 'deploy', 'recover', 'inspect', 'configure', 'recover-config', 'export-checks'].includes(command) || !options['run-dir']) {
+        throw new Error('Usage: etherlink_core.js prepare|plan|compile|deploy|recover|inspect|configure|recover-config|export-checks --run-dir PATH [options]');
     }
+    if (options.scope && !['core', 'full'].includes(options.scope)) throw new Error('scope must be core or full');
     return { command, options };
 }
 
@@ -325,6 +369,7 @@ async function main(argv = process.argv.slice(2)) {
     const runDir = path.resolve(options['run-dir']);
     const manifestFile = path.join(runDir, 'manifest.json');
     if (command === 'prepare') {
+        if (options.parameters) options.parameters = readJson(path.resolve(options.parameters));
         const manifest = createManifest(options.profile, options.source, options);
         fs.mkdirSync(runDir, { recursive: true });
         fs.writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
@@ -333,22 +378,43 @@ async function main(argv = process.argv.slice(2)) {
     }
     const manifest = readJson(manifestFile);
     validateManifest(manifest);
+    if (options.profile && options.profile !== manifest.networkProfile) throw new Error('Requested profile differs from the run manifest');
+    if (options.source && options.source !== manifest.OriginatorAddress) throw new Error('Requested source differs from the run manifest');
+    if (options.parameters) throw new Error('--parameters is only accepted by prepare');
+    if (options.scope && (options.scope === 'full' ? 'FULL_PROTOCOL' : 'CORE_ONLY') !== manifest.DeploymentScope) {
+        throw new Error('Requested scope differs from the run manifest');
+    }
     if (command === 'plan') {
         console.log(JSON.stringify(plan(manifest), null, 2));
         return;
     }
+    if (['inspect', 'configure', 'recover-config', 'export-checks'].includes(command) && manifest.DeploymentScope !== 'FULL_PROTOCOL') {
+        throw new Error(`${command} requires a FULL_PROTOCOL manifest`);
+    }
     return withDeploymentLock(runDir, async () => {
         if (command === 'compile') {
-            const targets = selectedTargets(options.target);
+            const targets = selectedTargets(options.target, manifest);
             requireRisk(manifest, targets);
             for (const target of targets) await compileTarget(manifest, target, runDir, true);
         } else if (command === 'deploy') {
             requireTestnetWrite(manifest);
-            const rpcReport = await assertNetwork(manifest.networkProfile);
-            writeJson(path.join(runDir, 'rpc-preflight.json'), rpcReport);
-            await deployCore(manifest, runDir, selectedTargets(options.target));
-        } else {
+            if (manifest.DeploymentScope === 'CORE_ONLY') {
+                const rpcReport = await assertNetwork(manifest.networkProfile);
+                writeJson(path.join(runDir, 'rpc-preflight.json'), rpcReport);
+            }
+            await deployCore(manifest, runDir, selectedTargets(options.target, manifest));
+        } else if (command === 'recover') {
             await recoverCore(manifest, runDir, options);
+        } else if (command === 'inspect') {
+            const report = await protocol.inspect(manifest);
+            writeJson(path.join(runDir, 'external-inspection.json'), report);
+            console.log(JSON.stringify(report, null, 2));
+        } else if (command === 'configure') {
+            await protocol.configure(manifest, runDir, writeJson);
+        } else if (command === 'recover-config') {
+            await protocol.recoverConfiguration(manifest, runDir, options, writeJson);
+        } else {
+            await protocol.exportChecks(manifest, runDir);
         }
     });
 }

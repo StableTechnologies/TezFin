@@ -469,7 +469,8 @@ unset TEZOS_PRIVATE_KEY L2_CORE_DEPLOY_CONFIRM
 The command verifies both RPC chain IDs before sending and validates manifest
 network, signer and scope. Without liquidation inputs, use `--target TezFinOracle`
 or `--target Governance` to deploy just those independent contracts.
-All Mainnet writes remain blocked, regardless of confirmation variables.
+Mainnet writes remain blocked on this **CORE_ONLY** path, regardless of
+confirmation variables. Use the full paused protocol path below for Etherlink Mainnet.
 
 Successful stage results are saved in `manifest.json` and
 `deployment-state.json`; operation hashes are journaled before confirmation.
@@ -508,6 +509,178 @@ only that exact lock file after confirming the original process has stopped.
 The unresolved deployment journal remains authoritative after lock cleanup.
 Run artifacts under `TezFinBuild/l2_runs/` are ignored by Git; keep them and the
 terminal log as deployment evidence.
+
+### Full paused Etherlink protocol deployment (Shadownet and Mainnet)
+
+The existing guarded runner also supports `DeploymentScope: FULL_PROTOCOL`.
+Use `deploy:l2` with `--scope full` when preparing a run. The old
+`deploy:l2-core`/`CORE_ONLY` behavior remains available and does not gain a
+Mainnet bypass. Legacy L1 `deploy.js`/allowlist guards are unchanged.
+
+The full order is `TezFinOracle -> Governance -> Comptroller -> ERC20NacHelper
+-> CXTZ_IRM -> CERC20_IRM -> CXTZ -> CERC20`. The EVM underlying is external:
+the runner never originates a fake token, uses the L1 USDt address, mints tokens,
+starts a custom updater, supplies liquidity or launches a paid service.
+
+Both Etherlink networks use the same policy:
+
+| Setting | XTZ | USDt |
+|---|---:|---:|
+| Intended use after later activation | Native supply/collateral, no borrow | ERC-20 supply/borrow, not collateral |
+| Collateral factor | 40% | 0% |
+| Reserve factor | 5% | 10% |
+| Confidence limit | 50 bps | 10 bps |
+
+Close factor is 50%; liquidation multiplier is 1.05. The protocol share is
+10% of the 5% **bonus**, represented as `4761904761904761 / 10^18` of all seized
+collateral, not 10% of principal. Pyth/TezFin maximum price age is 300s.
+BTC is feed-configuration-only at 25 bps; no BTC, USDtz or stXTZ market is created.
+Oracle and Governance initially share the run's public `OriginatorAddress` as
+their single transferable admin; Governance administers Comptroller/markets.
+No multisig is selected or deployed. Existing two-step admin transfer remains
+available, but this run's resume/check baseline is intentionally bound to its
+recorded administrator and must not silently accept a later handoff.
+
+**No activation is included on either network.** Transfers stay paused; mint,
+borrow, redeem and liquidation remain paused for both listed markets.
+XTZ's borrow cap is zero (a real zero, not unlimited). The other finite caps,
+per-block IRM parameters and price bounds must be supplied explicitly; test
+fixtures are not recommended launch values. Match the intended annualized IRM
+policy to each network's actual block cadence rather than copying L1 rates or
+assuming every runtime/network has identical block times.
+
+#### Prepare, review and compile without signing
+
+```sh
+export TEZFIN_NETWORK_PROFILE=etherlink-shadownet
+# Or: export TEZFIN_NETWORK_PROFILE=etherlink-mainnet
+export L2_RUN_DIR="$PWD/TezFinBuild/l2_runs/$(date -u +%Y%m%dT%H%M%SZ)"
+printf '%s' 'Public Michelson deployment/admin tz address: '
+read -r L2_SOURCE
+
+npm run deploy:l2 --prefix deploy/deploy_script -- prepare \
+  --scope full --profile "$TEZFIN_NETWORK_PROFILE" --source "$L2_SOURCE" \
+  --run-dir "$L2_RUN_DIR"
+npm run deploy:l2 --prefix deploy/deploy_script -- plan --run-dir "$L2_RUN_DIR"
+npm run deploy:l2 --prefix deploy/deploy_script -- inspect --run-dir "$L2_RUN_DIR"
+```
+
+`prepare` refuses an existing manifest. The same RPC precedence/isolation rules
+apply as for core deployment. Optional `--parameters /absolute/path/to/parameters.json`
+merges explicitly supplied fields into the public `ProtocolParameters` template;
+unknown keys fail. Otherwise fill the public run manifest after preparation.
+Missing input paths are printed by `plan`. Required fields include:
+
+- XTZ/USDT/BTC Pyth feed IDs; caps, per-block IRM values and price bounds for
+  the two markets;
+- reviewed SHA-256 of raw EVM bytecode for `USDt` and `PythCore`;
+- per-operation `writeLimits.maxFeeMutez` and `maxStorageBytes` (decimal strings).
+
+`inspect` performs read-only pair/bytecode/6-decimal checks, verifies the gateway
+ABI and compares token decimals through NAC/EVM at the common block, saves
+`external-inspection.json` and reports **INSPECTION_ONLY**, not automatic approval.
+Review the addresses and code/ABI before putting those hashes into the manifest.
+Mainnet is pinned to official USDT
+`0x2C03058C8AFC06713be23e58D2febC8337dbfE6A`; Shadownet uses the selected
+test-only MockStableCoin `0xcaF86109F34d74DE0e554FD5E652C412517374fb`.
+A test token cannot pass the Mainnet manifest validator.
+
+After review, explicitly set `CoreRiskParametersApproved: true` for the
+**complete** parameter set on either network. Keep `MarketActivationApproved:
+false`. `plan` prints the policy, external inputs, write limits, missing fields
+and `approvalDigest`. It does not choose caps/IRMs/bounds or approve them for you.
+
+```sh
+npm run deploy:l2 --prefix deploy/deploy_script -- compile --run-dir "$L2_RUN_DIR"
+```
+
+Compilation is a preview and never enables deployment of placeholder addresses.
+Deployment freshly compiles every target using actual journaled dependencies.
+`--target NAME` may select one target; prerequisites must already be deployed
+(or clearly substituted only for preview compilation).
+
+#### Operator-run writes, only after review
+
+The following operator-run commands submit real on-chain operations.
+Use a funded Michelson account matching `OriginatorAddress` and the deploy
+config's public operator binding. Never provide private keys in chat.
+
+```sh
+export L2_DEPLOY_CONFIRM="$TEZFIN_NETWORK_PROFILE"
+# Mainnet only: copy the exact approvalDigest from the reviewed plan.
+# export L2_MAINNET_DEPLOY_CONFIRM="<reviewed approvalDigest>"
+printf '%s' 'Michelson deployment/admin private key: '
+read -r -s TEZOS_PRIVATE_KEY; printf '\n'
+export TEZOS_PRIVATE_KEY
+
+npm run deploy:l2 --prefix deploy/deploy_script -- deploy --run-dir "$L2_RUN_DIR"
+npm run deploy:l2 --prefix deploy/deploy_script -- configure --run-dir "$L2_RUN_DIR"
+
+unset TEZOS_PRIVATE_KEY L2_DEPLOY_CONFIRM L2_MAINNET_DEPLOY_CONFIRM
+```
+
+Before signer initialization, the full path checks both RPCs and the reviewed
+external bytecode/decimals. Fee/storage estimates are bounded before broadcast.
+Mainnet additionally requires `L2_MAINNET_DEPLOY_CONFIRM` to equal the reviewed
+plan digest; changing endpoints, operator, external inputs or parameters
+invalidates it. This digest excludes addresses that the approved origination
+sequence has not created yet; the configuration journal separately binds all
+actual deployed addresses.
+
+`configure` verifies the deployment journal, artifacts, code and roles, then
+durably journals each configuration transaction. It sets Pyth Core/age/feeds,
+routes max-age and per-market bounds through **Governance -> Comptroller ->
+Oracle** (not the operator as a fake Comptroller), lists both markets, sets
+collateral factors/caps and registers market/admin/governance aliases.
+Reserve factors and protocol seize shares are compiled explicitly into the
+new markets. Every stage checks its postcondition; no unpause is generated.
+Pyth price updates remain an operator-run upstream `price_pusher` responsibility;
+configuration alone does not demonstrate current price availability or live E2E.
+
+#### Safe resume, recovery and checker inputs
+
+`pipeline.lock`, artifact hashes, per-target bindings and the origination journal
+remain authoritative for the full path. Re-running `deploy` verifies configured
+contracts without requiring an empty Comptroller or re-originating them.
+`configuration-state.json` separately records submitting/injected/confirmed
+stages, exact transaction parameters, operation hashes and postconditions.
+Confirmation validates the actual inclusion receipt, not just SDK preapply status.
+Confirmed stages are checked and skipped. A known estimate/budget error before
+broadcast is recorded as retryable `prepared` and rethrown; an unknown broadcast
+or confirmation outcome blocks **all** new writes, not just that stage.
+
+Origination recovery uses the existing command with any of the eight target
+names. For a configuration transaction, identify its actual hash and exact
+inclusion block, then run read-only recovery, for example:
+
+```sh
+npm run deploy:l2 --prefix deploy/deploy_script -- recover-config \
+  --run-dir "$L2_RUN_DIR" --stage pyth-core --block 123456 \
+  --operation-hash "<actual operation hash>"
+```
+
+Recovery requires the correct chain, operator, destination, zero amount, exact
+parameters, an applied receipt and current matching postconditions. It never
+replays an ambiguous transaction or accepts a failed receipt. Do not remove
+journal entries to bypass an unresolved outcome.
+
+After successful configuration:
+
+```sh
+npm run deploy:l2 --prefix deploy/deploy_script -- export-checks --run-dir "$L2_RUN_DIR"
+npm run check:deployment --prefix deploy/deploy_script -- \
+  --profile "$TEZFIN_NETWORK_PROFILE" --manifest "$L2_RUN_DIR/manifest.json" \
+  --checks "$L2_RUN_DIR/postdeploy-checks.json"
+```
+
+The exporter creates a declared configured/paused baseline for all eight
+Michelson contracts plus the two external EVM contracts. Its expected
+Comptroller storage is derived from compiled storage plus the declared listing,
+not copied from mutable chain state. Existing differing expected-state files
+are not overwritten. This baseline does not claim that markets have been
+activated, liquidity supplied, `price_pusher` run, or live market E2E completed.
+Frontend ERC-20 approval/balance wiring and live market activation/testing remain
+separate steps, especially before opening Mainnet to users.
 
 ### ERC-20 USDt market (Michelson lending, NAC underlying)
 

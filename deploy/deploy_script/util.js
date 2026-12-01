@@ -165,7 +165,7 @@ async function findOriginationAddress(opHash, {
     throw new Error(`Timed out waiting for confirmation of ${opHash}`);
 }
 
-async function deployMichelsonContract(tezos, contract, initialStorage, name, onInjected) {
+function transactionLimits(estimate, limits) {
     const feeSafetyMultiplier = Number(
         process.env.TEZOS_FEE_SAFETY_MULTIPLIER || config.feeSafetyMultiplier || 1.2,
     );
@@ -173,21 +173,41 @@ async function deployMichelsonContract(tezos, contract, initialStorage, name, on
         throw new Error('TEZOS_FEE_SAFETY_MULTIPLIER must be a number greater than or equal to 1.');
     }
 
+    const fee = Math.ceil(estimate.suggestedFeeMutez * feeSafetyMultiplier);
+    if (limits && (BigInt(fee) > BigInt(limits.maxFeeMutez) ||
+        BigInt(estimate.storageLimit) > BigInt(limits.maxStorageBytes))) {
+        throw new Error('Estimated fee/storage exceeds the explicit deployment write limits');
+    }
+    return { fee, gasLimit: estimate.gasLimit, storageLimit: estimate.storageLimit };
+}
+
+class BeforeBroadcastError extends Error {
+    constructor(error) {
+        super(`Operation was not broadcast: ${error.message}`, { cause: error });
+        this.name = 'BeforeBroadcastError';
+    }
+}
+
+async function deployMichelsonContract(tezos, contract, initialStorage, name, onInjected, limits) {
     const params = {
         balance: '0',
         code: contract,
         init: initialStorage,
     };
-    const estimate = await tezos.estimate.originate(params);
-    const fee = Math.ceil(estimate.suggestedFeeMutez * feeSafetyMultiplier);
+    let estimate;
+    let bounded;
+    try {
+        estimate = await tezos.estimate.originate(params);
+        bounded = transactionLimits(estimate, limits);
+    } catch (error) {
+        throw new BeforeBroadcastError(error);
+    }
     console.log(
-        `[INFO] ${name} fee estimate: ${estimate.suggestedFeeMutez} mutez; using ${fee} mutez`,
+        `[INFO] ${name} fee estimate: ${estimate.suggestedFeeMutez} mutez; using ${bounded.fee} mutez`,
     );
     const operation = await tezos.contract.originate({
         ...params,
-        fee,
-        gasLimit: estimate.gasLimit,
-        storageLimit: estimate.storageLimit,
+        ...bounded,
     });
     if (onInjected) await onInjected(operation.hash);
     console.log(`[INFO] Injected ${name}: ${operation.hash}`);
@@ -595,6 +615,8 @@ async function verifyOracleAddress(deployResultPath) {
 }
 
 module.exports = {
+    BeforeBroadcastError,
+    transactionLimits,
     checkConnection,
     runE2E,
     run,
