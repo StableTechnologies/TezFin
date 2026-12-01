@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const core = require('../etherlink_core.js');
 const protocol = require('../etherlink_protocol.js');
 const { config, transactionLimits } = require('../util.js');
@@ -155,6 +156,40 @@ test('CLI refuses a profile override that contradicts an existing run', async (t
     const { directory, inputs } = setup(t);
     write(path.join(directory, 'manifest.json'), inputs);
     await assert.rejects(core.main(['plan', '--run-dir', directory, '--profile', 'etherlink-mainnet']), /profile differs/);
+});
+
+test('export CLI initializes core exports before calling the real exporter in a fresh process', async (t) => {
+    const { directory, inputs } = setup(t);
+    const deps = services(directory, inputs);
+    await core.deployCore(inputs, directory, protocol.TARGETS, deps);
+    const stages = await deps.configurationStages(inputs);
+    write(path.join(directory, 'configuration-state.json'), {
+        intent: protocol.configurationDigest(inputs),
+        stages: Object.fromEntries(stages.map((stage) => [stage.id, { status: 'confirmed', operationHash: OPERATION }])),
+    });
+    const file = path.join(directory, 'deployment-state.json');
+    const state = read(file);
+    state.TezFinOracle.artifact.preview = true;
+    write(file, state);
+    const preload = path.join(directory, 'export-preload.cjs');
+    fs.writeFileSync(preload, `
+        const protocol = require(${JSON.stringify(require.resolve('../etherlink_protocol.js'))});
+        const exporter = protocol.exportChecks;
+        protocol.exportChecks = (manifest, runDir) => exporter(manifest, runDir, {
+            createToolkit: () => ({ rpc: { getChainId: async () => manifest.chainId } }),
+            resolveAlias: async () => '11'.repeat(20),
+        });
+    `);
+    const env = { ...process.env };
+    delete env.TEZOS_PRIVATE_KEY;
+    delete env.TEZOS_MNEMONIC;
+    const result = spawnSync(process.execPath, [
+        '--require', preload, require.resolve('../etherlink_core.js'),
+        'export-checks', '--run-dir', directory,
+    ], { env, encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /TezFinOracle has no deployable artifact/);
+    assert.doesNotMatch(result.stderr, /circular dependency|artifactFiles is not a function/);
 });
 
 test('configuration forwards price bounds/max age through the real Comptroller identity and never builds an unpause or token transfer', async (t) => {

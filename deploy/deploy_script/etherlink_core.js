@@ -419,14 +419,14 @@ async function main(argv = process.argv.slice(2)) {
     });
 }
 
+module.exports = {
+    createManifest, validateManifest, plan, compileTarget, artifactFiles, artifactBinding,
+    deployCore, recoverCore, requireTestnetWrite, main,
+};
+
 if (require.main === module) {
     main().catch((error) => {
         console.error(`[ERROR] Etherlink core pipeline failed: ${error.message}`);
         process.exitCode = 1;
     });
 }
-
-module.exports = {
-    createManifest, validateManifest, plan, compileTarget, artifactFiles, artifactBinding,
-    deployCore, recoverCore, requireTestnetWrite, main,
-};

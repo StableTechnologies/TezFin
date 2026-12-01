@@ -667,7 +667,7 @@ journal entries to bypass an unresolved outcome.
 After successful configuration:
 
 ```sh
-npm run deploy:l2 --prefix deploy/deploy_script -- export-checks --run-dir "$L2_RUN_DIR"
+npm run deploy:l2 --prefix deploy/deploy_script -- export-checks --run-dir "$L2_RUN_DIR" &&
 npm run check:deployment --prefix deploy/deploy_script -- \
   --profile "$TEZFIN_NETWORK_PROFILE" --manifest "$L2_RUN_DIR/manifest.json" \
   --checks "$L2_RUN_DIR/postdeploy-checks.json"
@@ -679,6 +679,8 @@ Comptroller storage is derived from compiled storage plus the declared listing,
 not copied from mutable chain state. Existing differing expected-state files
 are not overwritten. This baseline does not claim that markets have been
 activated, liquidity supplied, `price_pusher` run, or live market E2E completed.
+Run the checker only after a successful export. An export/output error alone
+does not imply a failed deployment or require repeating on-chain transactions.
 Frontend ERC-20 approval/balance wiring and live market activation/testing remain
 separate steps, especially before opening Mainnet to users.
 
