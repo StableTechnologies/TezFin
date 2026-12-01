@@ -225,11 +225,12 @@ both the JavaScript deployer and Python compile configuration.
 | `etherlink-shadownet` | `NetXtLrzvQDobza` | 127823 | `deploy.etherlink-shadownet.json` |
 
 TezFin contracts and markets run on the **Michelson interface of Etherlink L2**.
-USDt is a **Michelson FA2** underlying, configured with its L2 KT1 address and
-token ID; native XTZ and FA2 token operations do not cross into EVM.
-EVM/NAC is used only to read prices from Pyth Core. Pyth Core prices are updated
+The Etherlink USDt underlying is **ERC-20**, not an automatically translated FA2.
+Native XTZ remains on Michelson; the separate CERC20 market uses NAC for ERC-20
+balances and transfers while lending/accounting stays on Michelson. The existing
+CFA2 path remains available for actual FA2 underlyings. Pyth Core prices are updated
 with the upstream [Pyth price_pusher](https://github.com/pyth-network/pyth-crosschain/tree/main/apps/price_pusher),
-not a new TezFin token-transfer adapter or custom production updater.
+not a custom production price updater.
 
 The Michelson explorers are [Etherlink Mainnet](https://etherlink.tzkt.io/) and
 [Etherlink Shadownet](https://shadownet.etherlink.tzkt.io/). The corresponding EVM
@@ -287,7 +288,7 @@ The deployment/compile tooling treats the two interfaces separately:
 | Etherlink Shadownet | `https://michelson.etherlink.shadownet.octez.io` | `https://node.shadownet.etherlink.com` |
 
 Use the Michelson endpoint for Taquito/SmartPy, storage, views and manager
-operations, native XTZ and FA2 USDt. EVM JSON-RPC is used for Pyth Core and the
+operations and native XTZ. EVM JSON-RPC is used for the USDt underlying, Pyth Core and the
 upstream price_pusher, plus read-only chain/block checks. Neither endpoint is
 the Tezos L1 RPC. The public defaults come from the network profile registry;
 this stage does not create paid infrastructure or an automatic failover service.
@@ -508,6 +509,86 @@ The unresolved deployment journal remains authoritative after lock cleanup.
 Run artifacts under `TezFinBuild/l2_runs/` are ignored by Git; keep them and the
 terminal log as deployment evidence.
 
+### ERC-20 USDt market (Michelson lending, NAC underlying)
+
+[`CERC20`](contracts/CERC20.py) reuses the CToken lending ledger, interest,
+Comptroller checks and governance. It is separate from CFA2; do not put an EVM
+address into `CompileCUSDt.py`'s FA2 address field.
+For Shadownet testing the selected underlying is the verified
+[MockStableCoin](https://shadownet.explorer.etherlink.com/token/0xcaF86109F34d74DE0e554FD5E652C412517374fb),
+USDT with 6 decimals and public `mint(address,uint256)`. This is a valueless
+test token, not issuer-backed USDT and not suitable collateral for real assets.
+Mainnet token behavior/address approval remains a separate validation.
+
+The market and immutable [`ERC20NacHelper`](contracts/ERC20NacHelper.py) are
+Michelson contracts. The helper contains only read-only views: ABI encoding,
+kernel alias resolution and `balanceOf`. It has no administrator, token custody,
+transfer entrypoint or upgrade path. Its reviewed code/address must be verified
+as a deployment dependency. Splitting it out keeps the complete market origination
+under 32,768 bytes; it does not move tokens to an adapter or create wrapped tokens.
+The market's storage is comb-shaped to reduce size, but existing CToken,
+Comptroller and IRM public layouts are preserved.
+
+Identity and operation order:
+
+1. Deploy the helper, then compile the market with its actual helper,
+   Comptroller, IRM, governance and ERC-20 addresses.
+2. Call `market.registerAlias("<Michelson address>")` for the market itself,
+   each participant and any governance recipient of reduced reserves. Anyone
+   can register an identity, but the helper validates the printable Michelson
+   address and consults kernel `originOf`/`resolveAddress`; callers cannot choose
+   the EVM address. Only native Michelson identities are accepted.
+3. Hold underlying tokens at the user's EVM alias. From the same Michelson user,
+   call the gateway's `%call_evm` with `approve(address,uint256)` and the
+   **market's EVM alias** as spender. The gateway and ABI helper are not spenders.
+   Approval to the user's own alias does not authorize the market.
+4. Accrue interest before existing lending entrypoints, as with other CToken
+   markets. Mint/repay/liquidation pull via `transferFrom`; borrow/redeem/reserve
+   withdrawal use `transfer`. The market alias is both caller and custodian.
+   ERC-20 amounts are raw token units, not mutez/wei.
+
+The market locks during underlying movement, requires the gateway's callback
+with a canonical ABI `true`, and checks exact balance changes for both market
+and counterparty before unlocking. A separate named self-finalizer rejects
+missing callbacks. False, empty/malformed return data, reverts, duplicate or
+spoofed callbacks, reentrancy and inexact/fee-on-transfer behavior fail closed.
+All earlier cash, debt, fToken, allowance and underlying changes roll back in the
+operation group. Tokens that return no data are deliberately unsupported.
+Do not assume the mock proves every Mainnet token has these semantics.
+Direct token donations are reconciled on the next `accrueInterest`; a transfer
+against a stale cash cache is rejected rather than silently repriced.
+
+Compile without keys using a reviewed manifest containing public fields:
+`networkProfile`, `chainId`, `Comptroller`, `Governance`, `ERC20NacHelper`,
+and `ERC20Market` with `underlying`, `interestRateModel`,
+`initialExchangeRateMantissa`, `name`, `symbol`, `decimals` (strings).
+
+```sh
+~/smartpy-cli/SmartPy.sh compile deploy/compile_targets/CompileERC20NacHelper.py \
+  /absolute/path/to/new-helper-output --protocol kathmandu
+# After helper origination, bind its verified address in the market manifest.
+DEPLOY_MANIFEST=/absolute/path/to/manifest.json \
+  ~/smartpy-cli/SmartPy.sh compile deploy/compile_targets/CompileCERC20.py \
+  /absolute/path/to/new-output --protocol kathmandu
+node deploy/deploy_script/measure_origination_size.js \
+  /absolute/path/to/new-output/CERC20 --json
+```
+
+The separate targets emit `ERC20NacHelper` and `CERC20`, with required market
+optimization flags attached to CERC20 itself. Compiling is not deployment;
+no address is selected from legacy manifests. Check size with the final metadata,
+not only fixture metadata. The existing CI size guard includes both contracts.
+
+[`CERC20Test.py`](contracts/tests/CERC20Test.py) runs the production market/helper
+against a test NAC/ERC-20 model with distinct user and market aliases. It covers
+allowance routing, lending and reserve paths, callback/transfer rollback,
+reentrancy, alias validation and uint256 boundaries, including production
+Comptroller cap/snapshot checks with only test price/liquidity seeding. These are deterministic
+SmartPy integration tests, not a claim that the new contracts have been deployed
+or that the complete live market E2E has passed. Actual market deployment,
+frontend balance/approval composition and final live checks are subsequent work.
+Pyth updates remain the responsibility of upstream `price_pusher`.
+
 #### Deployment-wide read-only verification
 
 The [deployment checker](deploy/deploy_script/check_deployment.js) is independent
@@ -515,9 +596,10 @@ of the core-only deployment pipeline. Its expected inventory and state are
 explicit input, not a hardcoded list of three contracts or an empty/paused
 Comptroller requirement. It checks markets, shared IRMs, tokens, external
 dependencies and configured/post-handoff contracts as well as protocol core.
-USDt is a Michelson FA2 underlying; its market uses the existing CFA2 path.
-EVM entries describe only Pyth Core and its oracle dependencies; price updates
-use the upstream price_pusher.
+For ERC-20 USDt, include the EVM underlying, Michelson CERC20 market and immutable
+ERC20NacHelper alongside the core and IRMs. Validate `erc20Address`, `nacHelper`
+and market links; do not describe an ERC-20 as a FA2 contract. The example below
+also illustrates legacy FA2 checks, which remain supported for actual FA2 tokens.
 
 Run from the repository root:
 
@@ -566,11 +648,11 @@ in the actual deployment, including Comptroller, Oracle and each market):
       "artifact": "SharedRate-run/artifact.json",
       "fullStorage": true
     },
-    "USDt": {
+    "FA2Underlying": {
       "kind": "michelson",
-      "artifact": "USDt-run/artifact.json",
+      "artifact": "FA2Underlying-run/artifact.json",
       "storage": [
-        {"path": ["token_metadata", {"key": {"$ref": "USDtTokenId"}}, "token_info", {"key": "decimals"}], "equals": "36"}
+        {"path": ["token_metadata", {"key": {"$ref": "FA2TokenId"}}, "token_info", {"key": "decimals"}], "equals": "36"}
       ]
     },
     "PythCore": {
@@ -605,8 +687,8 @@ in the actual deployment, including Comptroller, Oracle and each market):
   example, `["markets", {"key": {"$ref": "CUSDt"}}, "borrowPaused"]`.
   Enumerable maps support `sizeEquals`; listing two markets can be expected and
   verified instead of rejected. Big-map reads use the same pinned block.
-  For FA2 USDt, verify token metadata at the expected token ID and CUSDt's
-  `fa2_TokenAddress`/`tokenId` links. FA2 metadata bytes `"36"` encode `"6"` decimals;
+  For actual FA2 assets, verify token metadata at the expected token ID and the
+  market's `fa2_TokenAddress`/`tokenId` links. FA2 metadata bytes `"36"` encode `"6"` decimals;
   these values are read through the Michelson interface.
 - Each assertion has `path` and exactly one of `equals`, `min`, `max`,
   `sizeEquals`, `maxAgeSeconds`. Write chain integers as decimal strings.
@@ -623,7 +705,7 @@ in the actual deployment, including Comptroller, Oracle and each market):
   required positive and word 3 checked with `maxAgeSeconds`. Empty paths compare
   the entire raw result. The checker does not guess Pyth ABI or proxy slots.
 - Optional `accounts: ["UpdaterAddress"]` explicitly identifies non-deployment
-  public price_pusher account references. EVM accounts must have empty bytecode, so a Pyth contract
+  public account references. EVM accounts must have empty bytecode, so a contract
   cannot be silently excluded by labelling it an account. Contract accounts must
   be described as contracts.
 
@@ -977,11 +1059,12 @@ This keeps the displayed borrower/collateral owner and signing account aligned.
 | Connected implicit Tezos address | Application user and signer for Michelson operations |
 | Pyth price_pusher EVM key / Pyth API key | Off-chain Pyth operator credentials; never frontend user identity or browser configuration |
 
-Native XTZ and FA2 USDt operations remain on Michelson and use the connected
-Tezos wallet. No EVM user wallet, address-alias mapping or cross-runtime token
-transfer integration is introduced. EVM/NAC is only the oracle price path;
-price_pusher operates separately from users' supply/borrow/repay transactions.
-Actual FA2 market address wiring and live wallet/market E2E still need validation.
+The application user remains the connected Michelson wallet. ERC-20 USDt is held
+at that user's kernel-resolved EVM alias; the separate CERC20 market's alias is
+the spender and custodian. Approvals must target that market alias, not a separate
+EVM wallet or the gateway. This identity foundation does not yet compose those
+NAC approval/registration operations in the frontend. price_pusher operates
+separately from users' supply/borrow/repay transactions.
 
 The Etherlink profile setup below uses this identity foundation. Existing L1 and
 Previewnet network selection is preserved. Pairing an actual external wallet
@@ -1045,7 +1128,7 @@ The original `start`, `mainnet`, `previewnet` and `build` commands retain their
 legacy meaning. Unknown environment names fail rather than falling back to L1.
 This step does not submit Pyth updates, transfer tokens or enable markets.
 Pyth updates are handled separately by the upstream price_pusher; user-facing
-XTZ and FA2 USDt operations remain on Michelson.
+the lending entrypoints remain on Michelson; ERC-20 underlying movements cross NAC.
 
 1. Build Util
 
