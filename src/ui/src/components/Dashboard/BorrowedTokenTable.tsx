@@ -97,8 +97,8 @@ const BorrowedTokenTable = (props) => {
                                         {!isDeploymentConfigured()
                                             ? 'Borrow data is not available until L2 contracts are configured.'
                                             : address
-                                            ? 'You are not borrowing assets at this time.'
-                                            : 'You are not connected to a wallet at this time.'}
+                                                ? 'You are not borrowing assets at this time.'
+                                                : 'You are not connected to a wallet at this time.'}
                                     </TableCell>
                                 </TableRow>
                             )}

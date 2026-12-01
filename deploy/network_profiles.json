@@ -23,7 +23,8 @@
     "evmChainId": 42793,
     "michelsonExplorer": "https://etherlink.tzkt.io",
     "evmExplorer": "https://explorer.etherlink.com",
-    "pythCore": "0x2880aB155794e7179c9eE2e38200202908C17B43"
+    "pythCore": "0x2880aB155794e7179c9eE2e38200202908C17B43",
+    "blockTimeMs": 1000
   },
   "etherlink-shadownet": {
     "manifestFile": "deploy.etherlink-shadownet.json",
@@ -35,6 +36,7 @@
     "evmChainId": 127823,
     "michelsonExplorer": "https://shadownet.etherlink.tzkt.io",
     "evmExplorer": "https://shadownet.explorer.etherlink.com",
-    "pythCore": "0xf77705A55aA859A80f60b8d8C4A03D7f69D2D7Ba"
+    "pythCore": "0xf77705A55aA859A80f60b8d8C4A03D7f69D2D7Ba",
+    "blockTimeMs": 5500
   }
 }

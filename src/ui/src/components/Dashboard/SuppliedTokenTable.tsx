@@ -126,8 +126,8 @@ const SuppliedTokenTable = (props) => {
                                         {!isDeploymentConfigured()
                                             ? 'Supply data is not available until L2 contracts are configured.'
                                             : address
-                                            ? 'You are not supplying assets at this time.'
-                                            : 'You are not connected to a wallet at this time.'}
+                                                ? 'You are not supplying assets at this time.'
+                                                : 'You are not connected to a wallet at this time.'}
                                     </TableCell>
                                 </TableRow>
                             )}

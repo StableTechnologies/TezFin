@@ -221,27 +221,28 @@ export const blocksPerMinute: Record<Network, number> = {
   mainnet: 10,
   shadownet: 10,
   "tezosx-previewnet": 120,
-  "etherlink-mainnet": 10,
-  "etherlink-shadownet": 10,
+  // Etherlink levels follow EVM blocks; keep in sync with blockTimeMs in deploy/network_profiles.json.
+  "etherlink-mainnet": 60000 / 1000,
+  "etherlink-shadownet": 60000 / 5500,
 };
 
 export const etherlinkShadownetAddresses: ProtocolAddresses = {
   network: Network.EtherlinkShadownet,
   chainId: "NetXtLrzvQDobza",
-  comptroller: "KT1GcHAT7nDSNq4voHopeoLTJDVHCLHgovqb",
-  governance: "KT1J9jinQuAg8E45VtNXdkhEfc52CD2ayxLj",
-  oracle: "KT1MEMNuLd8YK5Xf1ZFQ3dJd1Cv2zWksNiuh",
+  comptroller: "KT1F7xAzaiSy6mAdyNVRAgV9vrMy5RjVPjdo",
+  governance: "KT1B6ABFBbdEsjj8h4isxHv5hZFPsdhiDyUH",
+  oracle: "KT1Cj46fkeJXL2dV9FhsFfS7QvsRRY8CiXRC",
   fTokens: {
-    XTZ: "KT1XVStuZHjtbX73FtbMu52fghmLaRYTauT8",
-    USDT: "KT1ARhdShN61Wfj1g8o2bm5mUgRwV5SqvYsn",
+    XTZ: "KT1CRAex33qmwH4KVaNmXaoBjaq9yx1KJyT2",
+    USDT: "KT1LQoCooH1JkyqJmcVHakf97XaPB6pegYbi",
   },
   fTokensReverse: {
-    KT1XVStuZHjtbX73FtbMu52fghmLaRYTauT8: AssetType.XTZ,
-    KT1ARhdShN61Wfj1g8o2bm5mUgRwV5SqvYsn: AssetType.USDT,
+    KT1CRAex33qmwH4KVaNmXaoBjaq9yx1KJyT2: AssetType.XTZ,
+    KT1LQoCooH1JkyqJmcVHakf97XaPB6pegYbi: AssetType.USDT,
   },
   interestRateModel: {
-    XTZ: "KT1KNdGiW7nY5rnXREEFyPK4vaLya4AKE8Tr",
-    USDT: "KT1UEeES2J7pWVBvcEarTKqTFuXTNYpp7Dqi",
+    XTZ: "KT1QuyEbj2CRxVwaW6iuZWX4jP4U3cXF75W9",
+    USDT: "KT1NpxJjtvRWVtZ7wA1NYhBZ5YA2mofqLsxs",
   },
   underlying: {
     XTZ: { assetType: AssetType.XTZ, tokenStandard: TokenStandard.XTZ, decimals: 6 },
@@ -250,7 +251,7 @@ export const etherlinkShadownetAddresses: ProtocolAddresses = {
       tokenStandard: TokenStandard.ERC20,
       decimals: 6,
       address: "0xcaF86109F34d74DE0e554FD5E652C412517374fb",
-      nacHelper: "KT1SpSL92qhWqhNneYCEX9C5dMdpugRwArxF",
+      nacHelper: "KT1MJK7q7XyYHYhRhgQCdt9Xg8y9xUV52Bm5",
     },
   },
 };
