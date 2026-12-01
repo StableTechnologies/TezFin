@@ -93,6 +93,7 @@ describe('recovery operation groups', () => {
 describe('oracle failures', () => {
     const toolkitModule = require('../src/toolkit');
     const originalGetToolkit = toolkitModule.getToolkit;
+    const originalAssertProtocolNetwork = toolkitModule.assertProtocolNetwork;
     const originalGetPrice = PriceFeed.GetPrice;
     const originalGetFTokenStorage = FToken.GetStorage;
     const originalGetInterestRateStorage = InterestRateModel.GetStorage;
@@ -150,6 +151,7 @@ describe('oracle failures', () => {
     } as Comptroller.Storage;
 
     beforeEach(() => {
+        toolkitModule.assertProtocolNetwork = async () => {};
         toolkitModule.getToolkit = () => ({
             rpc: {
                 getBlockHeader: async () => ({ level: 10 }),
@@ -163,6 +165,7 @@ describe('oracle failures', () => {
     });
 
     afterEach(() => {
+        toolkitModule.assertProtocolNetwork = originalAssertProtocolNetwork;
         toolkitModule.getToolkit = originalGetToolkit;
         (PriceFeed as any).GetPrice = originalGetPrice;
         (FToken as any).GetStorage = originalGetFTokenStorage;

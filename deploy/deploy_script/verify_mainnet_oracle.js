@@ -1,6 +1,7 @@
 const fs = require('fs');
 
-const { config, resolveDeployResultPath } = require('./util.js');
+const { config, resolveDeployResultPath, checkChainIdMatch } = require('./util.js');
+const { checkNetworkExpectation } = require('./network_profiles.js');
 
 const ASSETS = ['XTZUSDT', 'USDTUSDT', 'TZBTCUSDT'];
 const DEFAULT_MAX_AGE_SECONDS = 300;
@@ -58,6 +59,9 @@ async function verifyMainnetOracle(deployResultPath = resolveDeployResultPath())
         rpcJson(rpc, '/chains/main/chain_id'),
         rpcJson(rpc, '/chains/main/blocks/head/header'),
     ]);
+    checkNetworkExpectation('mainnet', config.networkProfile, chainId, rpc);
+    checkNetworkExpectation('mainnet', manifest.networkProfile, chainId, rpc);
+    checkChainIdMatch(manifest.chainId, chainId, deployResultPath);
     const headTimestamp = Math.floor(Date.parse(header.timestamp) / 1000);
     for (const asset of ASSETS) {
         const response = await rpcJson(rpc, '/chains/main/blocks/head/helpers/scripts/run_script_view', {

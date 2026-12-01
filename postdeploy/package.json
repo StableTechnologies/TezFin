@@ -10,6 +10,7 @@
     "postinstall": "npm run build",
     "build": "rm -rf ./build/ && tsc",
     "test": "npm run build && clear && npm run start",
+    "test:network": "npm run build && node --test test/network.test.js",
     "start": "node ./build/src/index.js"
   },
   "author": "Stable Technologies",

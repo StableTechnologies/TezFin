@@ -775,6 +775,40 @@ the production multisig (steps 2-3), the multisig automatically controls Comptro
 ꜰToken through it — there is no separate handoff needed for those contracts, only the on-chain
 verification in step 5.
 
+## Contract addresses and RPC consumers
+
+| Consumer | RPC/address binding |
+|---|---|
+| Core deployment, compiler and recovery | Selected public profile and run manifest; existing chain, code and role-bound storage checks remain in force |
+| Frontend and Beacon | Selected browser profile's Michelson RPC; profile chain checked before wallet operations |
+| Shared contract readers | Explicit HTTP(S) RPC and checksum-valid Michelson contract address; toolkit and contract caches remain RPC-specific |
+| Comptroller, market and account reads | RPC chain checked against the registry before contract reads; account collateral checks do not suppress a network mismatch |
+| PriceFeed | Previewnet storage fallback selected explicitly by `Network.Previewnet`, never by an RPC hostname substring |
+| Pyth `collect-onchain` measurement | Explicit Etherlink profile's EVM RPC and actual EVM chain ID; rejects conflicting `PYTH_EVM_RPC` |
+| Read-only oracle verifiers | Intended profile, actual Michelson chain and manifest binding checked before contract views |
+| Legacy `postdeploy` | Rejects an explicit Etherlink profile before wallet restoration and rejects either actual Etherlink chain, including custom RPC URLs, before sending |
+
+`ProtocolAddresses.chainId` can explicitly bind a registry to its deployment
+chain. Legacy Mainnet and Shadownet retain their known chain bindings; legacy
+Shadownet is the historical name for `NetXtLrzvQDobza`, not a new L2 registry.
+Other registries must declare `chainId` before use on Etherlink or L1 Mainnet.
+This does not add L2 markets or change interest-rate annualization.
+Checks validate network binding and address format, not a future market's
+deployment, ABI or token behavior; those require the actual deployment.
+
+For explicitly selected Etherlink profiles, `collect-onchain` follows
+`TEZFIN_EVM_RPC` through the resolved profile configuration. Its old
+`PYTH_EVM_RPC` override may only identify that same endpoint. Without an explicit
+Etherlink profile, its legacy RPC selection is unchanged.
+The existing read-only Michelson tools retain their `TEZOS_RPC` option, but
+wrong-chain overrides cannot pass the oracle verifiers or L2 origination estimator.
+
+The old `postdeploy` package is not the L2 deployment path: it contains fake
+minting, fixed-price overrides and legacy address parsing. Its keyless network
+guard tests can be run with `npm run test:network --prefix postdeploy`.
+Do not use its existing `npm test` command as a unit test: it runs the legacy
+deployment entrypoint.
+
 
 ## Build and Run UI
 

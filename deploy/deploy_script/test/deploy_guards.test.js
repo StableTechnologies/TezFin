@@ -27,9 +27,51 @@ const {
 const { assertNetwork, checkNetworkExpectation, MAINNET_CHAIN_IDS } = require('../assert_network.js');
 const { resolveNetworkConfig, resolveManifestPath } = require('../network_profiles.js');
 const { findMissingCanonicalKeys, verifyAgainstAllowlist, REQUIRED_CANONICAL_KEYS, VETTED_MAINNET_ADDRESSES } = require('../mainnet_preflight.js');
-const { parsePriceResult } = require('../verify_mainnet_oracle.js');
+const { parsePriceResult, verifyMainnetOracle } = require('../verify_mainnet_oracle.js');
+const { verifyShadownetPythOracle } = require('../verify_shadownet_pyth_oracle.js');
+const { config } = require('../util.js');
 const { isActuallyMainnet, resolveApprovedConfidenceLimits } = require('../configure_pyth_oracle.js');
 const { createFreshTargetManifestCopy, deployCompiledTarget, resolveCompiledContractsPath } = require('../deploy_compiled_target.js');
+
+test('read-only oracle verifiers reject wrong RPC and manifest chains before any contract view', async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tezfin-verifier-network-'));
+    const manifestPath = path.join(directory, 'manifest.json');
+    const previous = { networkProfile: config.networkProfile, originator: config.originator, tezosNode: config.tezosNode };
+    t.after(() => {
+        Object.assign(config, previous);
+        fs.rmSync(directory, { recursive: true, force: true });
+    });
+    config.tezosNode = 'https://verifier-test.example';
+    config.originator = { pkh: 'tz1TestSource' };
+    let actualChainId;
+    const methods = [];
+    t.mock.method(global, 'fetch', async (url, options = {}) => {
+        methods.push(options.method ?? 'GET');
+        return {
+            ok: true,
+            json: async () => url.endsWith('/chain_id')
+                ? actualChainId
+                : { timestamp: '2026-08-26T12:00:00Z' },
+        };
+    });
+    for (const [profile, expected, other, verify] of [
+        ['mainnet', 'NetXdQprcVkpaWU', 'NetXohUVN5QWR4f', verifyMainnetOracle],
+        ['shadownet', 'NetXtLrzvQDobza', 'NetXdQprcVkpaWU', verifyShadownetPythOracle],
+        ['etherlink-shadownet', 'NetXtLrzvQDobza', 'NetXohUVN5QWR4f', verifyShadownetPythOracle],
+    ]) {
+        config.networkProfile = profile;
+        const manifest = { PriceOracle: 'KT1TestOracle', TezFinOracle: 'KT1TestOracle', OriginatorAddress: 'tz1TestSource', networkProfile: profile };
+        actualChainId = other;
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, chainId: expected }));
+        await assert.rejects(verify(manifestPath), /Expected .* chain id/);
+        actualChainId = expected;
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, chainId: other }));
+        await assert.rejects(verify(manifestPath), /was created for\/configured with chain/);
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, chainId: expected, networkProfile: 'etherlink-mainnet' }));
+        await assert.rejects(verify(manifestPath), /declares networkProfile/);
+    }
+    assert.ok(methods.every((method) => method === 'GET'), 'no oracle views may run for mismatched networks');
+});
 
 test('fresh target deployment removes only the copied TezFinOracle entry and originates it', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tezfin-fresh-oracle-'));

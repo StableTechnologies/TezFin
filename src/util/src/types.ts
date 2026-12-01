@@ -107,6 +107,7 @@ export interface ProtocolAddresses {
     governance: string;
     oracle: string;
     network: Network;
+    chainId?: string;
 }
 
 /*

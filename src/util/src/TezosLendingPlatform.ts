@@ -14,7 +14,7 @@ import { AssetType, TokenStandard } from './enum';
 import { TransferParams } from '@taquito/taquito';
 import { packDataBytes, unpackDataBytes } from '@taquito/michel-codec';
 import { encodeExpr } from '@taquito/utils';
-import { getContract, getToolkit } from './toolkit';
+import { assertProtocolNetwork, getContract, getToolkit } from './toolkit';
 import { Comptroller } from './Comptroller';
 import { FToken } from './FToken';
 import { InterestRateModel } from './contracts/InterestRateModel';
@@ -91,6 +91,7 @@ export namespace TezosLendingPlatform {
         protocolAddresses: ProtocolAddresses,
         server: string,
     ): Promise<MarketMap> {
+        await assertProtocolNetwork(protocolAddresses, server);
         const markets: MarketMap = {};
         const toolkit = getToolkit(server);
         const head = await toolkit.rpc.getBlockHeader();
@@ -108,6 +109,7 @@ export namespace TezosLendingPlatform {
                             protocolAddresses.oracle,
                             head.level,
                             server,
+                            protocolAddresses.network,
                         );
                     } catch (priceError) {
                         log.warn(`Price unavailable for ${asset} in recovery mode, using 0: ${priceError}`);
@@ -120,6 +122,7 @@ export namespace TezosLendingPlatform {
                         protocolAddresses.oracle,
                         head.level,
                         server,
+                        protocolAddresses.network,
                     );
                 }
                 try {

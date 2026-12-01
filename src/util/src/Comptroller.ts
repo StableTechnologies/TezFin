@@ -1,5 +1,5 @@
 import { TransferParams } from '@taquito/taquito';
-import { getContract } from './toolkit';
+import { assertProtocolNetwork, getContract } from './toolkit';
 import { AssetType } from './enum';
 import { ProtocolAddresses } from './types';
 import bigInt from 'big-integer';
@@ -64,6 +64,7 @@ export namespace Comptroller {
     }
 
     export async function GetStorage(address: string, protocolAddresses: ProtocolAddresses, server: string): Promise<Storage> {
+        await assertProtocolNetwork(protocolAddresses, server);
         const contract = await getContract(server, address);
         const storage: any = await contract.storage();
         const dataContract = protocolAddresses.comptrollerDataSource
@@ -90,6 +91,7 @@ export namespace Comptroller {
      * Return the list of collateralized markets for address
      */
     export async function GetCollaterals(address: string, _comptroller: Storage, protocolAddresses: ProtocolAddresses, server: string): Promise<AssetType[]> {
+        await assertProtocolNetwork(protocolAddresses, server);
         try {
             const contract = await getContract(
                 server,
