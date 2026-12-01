@@ -146,6 +146,8 @@ function plan(manifest) {
         missingInputs: protocol.missing(manifest.ProtocolParameters), approvalDigest: protocol.approvalDigest(manifest),
         parametersApproved: manifest.CoreRiskParametersApproved,
         liquidation: manifest.CoreRiskParameters, parameters: manifest.ProtocolParameters,
+        annualRates: Object.fromEntries(Object.entries(manifest.ProtocolParameters.markets).map(([symbol, market]) =>
+            [symbol, protocol.annualRates(market, getNetworkProfile(manifest.networkProfile).blockTimeMs)])),
         externalContracts: { USDt: manifest.USDt, PythCore: manifest.PythCore },
         contracts: Object.fromEntries(protocol.TARGETS.map((target) => [target, manifest[target] ?? null])),
     };

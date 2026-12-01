@@ -29,19 +29,50 @@ const digest = (value) => crypto.createHash('sha256').update(JSON.stringify(cano
 const codeHash = (code) => crypto.createHash('sha256').update(Buffer.from(code.slice(2), 'hex')).digest('hex');
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const equal = (path, equals) => ({ path, equals });
+const SECONDS_PER_YEAR = 31536000n;
+const KINK = '880000000000000000';
+// Historical USDt curve: L1 per-block slopes at 6 s/block, expressed per year (6.00% borrow APR at the 88% kink).
+const USDT_ANNUAL_SLOPES = { multiplier: 12970000000n * 5256000n, jump: 697500000000n * 5256000n };
 
-function template() {
-    const market = (collateralFactorMantissa, reserveFactorMantissa) => ({
+// IRM accrues per Michelson level, so per-block slopes must follow the network's block time.
+function irmForBlockTime(symbol, blockTimeMs) {
+    if (!Number.isSafeInteger(blockTimeMs) || blockTimeMs <= 0) throw new Error('Network profile requires a positive integer blockTimeMs');
+    if (symbol === 'XTZ') return { baseRatePerBlock: '0', multiplierPerBlock: '0', jumpMultiplierPerBlock: '0', kink: KINK };
+    const divisor = SECONDS_PER_YEAR * 1000n;
+    const perBlock = (annual) => ((annual * BigInt(blockTimeMs) * 2n + divisor) / (2n * divisor)).toString();
+    return { baseRatePerBlock: '0', multiplierPerBlock: perBlock(USDT_ANNUAL_SLOPES.multiplier),
+        jumpMultiplierPerBlock: perBlock(USDT_ANNUAL_SLOPES.jump), kink: KINK };
+}
+
+function annualRates(market, blockTimeMs) {
+    const blocksPerYear = Number(SECONDS_PER_YEAR) * 1000 / blockTimeMs;
+    const { baseRatePerBlock, multiplierPerBlock, jumpMultiplierPerBlock, kink } = market.irm;
+    const k = Number(kink) / 1e18;
+    const rows = {};
+    for (const utilization of [0.5, 0.8, k, 0.95, 1]) {
+        const perBlock = (Number(baseRatePerBlock) + Math.min(utilization, k) * Number(multiplierPerBlock) +
+            Math.max(utilization - k, 0) * Number(jumpMultiplierPerBlock)) / 1e18;
+        const borrow = perBlock * blocksPerYear;
+        const supply = borrow * utilization * (1 - Number(market.reserveFactorMantissa) / 1e18);
+        rows[`${Math.round(utilization * 100)}%`] = { borrowAprPercent: +(borrow * 100).toFixed(2), supplyAprPercent: +(supply * 100).toFixed(2) };
+    }
+    return { blockTimeMs, blocksPerYear: Math.round(blocksPerYear), utilization: rows };
+}
+
+function template(blockTimeMs) {
+    const market = (symbol, collateralFactorMantissa, reserveFactorMantissa) => ({
         collateralFactorMantissa, reserveFactorMantissa, supplyCap: null, borrowCap: null,
         initialExchangeRateMantissa: SCALE.toString(),
-        irm: { baseRatePerBlock: null, multiplierPerBlock: null, jumpMultiplierPerBlock: null, kink: null },
+        irm: blockTimeMs === undefined
+            ? { baseRatePerBlock: null, multiplierPerBlock: null, jumpMultiplierPerBlock: null, kink: null }
+            : irmForBlockTime(symbol, blockTimeMs),
         priceBounds: { minPrice: null, maxPrice: null, maxChangeBps: null },
     });
     const parameters = {
         maxPriceAgeSeconds: 300, protocolSeizeShareMantissa: SEIZE_SHARE,
         feeds: { XTZ: { feedId: null, maxConfidenceBps: 50 }, USDT: { feedId: null, maxConfidenceBps: 10 },
             BTC: { feedId: null, maxConfidenceBps: 25 } },
-        markets: { XTZ: market('400000000000000000', '50000000000000000'), USDT: market('0', '100000000000000000') },
+        markets: { XTZ: market('XTZ', '400000000000000000', '50000000000000000'), USDT: market('USDT', '0', '100000000000000000') },
         externalCodeHashes: { PythCore: null, USDt: null },
         writeLimits: { maxFeeMutez: null, maxStorageBytes: null },
     };
@@ -65,7 +96,7 @@ function extendManifest(manifest, parameters = {}) {
         CoreRiskParameters: { closeFactorMantissa: '500000000000000000', liquidationIncentiveMantissa: '1050000000000000000' },
         PythCore: getNetworkProfile(manifest.networkProfile).pythCore,
         USDt: TOKENS[manifest.networkProfile],
-        ProtocolParameters: mergeParameters(template(), parameters),
+        ProtocolParameters: mergeParameters(template(getNetworkProfile(manifest.networkProfile).blockTimeMs), parameters),
     };
 }
 
@@ -79,7 +110,7 @@ function nat(value, label, maximum = 2n ** 256n - 1n, minimum = 0n) {
         BigInt(value) < minimum || BigInt(value) > maximum) throw new Error(`Invalid decimal ${label}`);
 }
 
-function validateParameters(parameters) {
+function validateParameters(parameters, blockTimeMs) {
     if (!micheline_equal(mergeParameters(template(), parameters), parameters)) throw new Error('ProtocolParameters must include the complete parameter schema');
     if (parameters.maxPriceAgeSeconds !== 300 || parameters.protocolSeizeShareMantissa !== SEIZE_SHARE) {
         throw new Error('Protocol age/seize policy differs from the agreed network policy');
@@ -90,6 +121,9 @@ function validateParameters(parameters) {
             market.reserveFactorMantissa !== expected.reserveFactorMantissa ||
             market.initialExchangeRateMantissa !== SCALE.toString() ||
             (symbol === 'XTZ' && market.borrowCap !== '0')) throw new Error(`Invalid ${symbol} market policy`);
+        if (!micheline_equal(market.irm, irmForBlockTime(symbol, blockTimeMs))) {
+            throw new Error(`${symbol} IRM must match the agreed annual curve at the ${blockTimeMs} ms network block time`);
+        }
         for (const key of ['supplyCap', 'borrowCap']) {
             if (market[key] !== null) nat(market[key], `${symbol}.${key}`, undefined, key === 'supplyCap' || symbol === 'USDT' ? 1n : 0n);
         }
@@ -148,7 +182,7 @@ function validateManifest(manifest) {
     }
     const addresses = TARGETS.map((target) => manifest[target]).filter(Boolean);
     if (new Set(addresses).size !== addresses.length) throw new Error('Protocol contract addresses must be distinct');
-    validateParameters(manifest.ProtocolParameters);
+    validateParameters(manifest.ProtocolParameters, network.blockTimeMs);
     return network;
 }
 
@@ -546,6 +580,7 @@ async function recoverConfiguration(manifest, runDir, options, writeJson, overri
 }
 
 module.exports = {
+    irmForBlockTime, annualRates,
     TARGETS, DEPENDENCIES, template, extendManifest, validateManifest, approvalDigest, configurationDigest, missing,
     requireReady, requireWrite, selectedTargets, requireCompileInputs, binding, inspect, preflight,
     verifyTarget, configurationStages, verifyStage, assertNoPendingConfiguration, sendTransaction, configure, recoverConfiguration, exportChecks,

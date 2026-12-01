@@ -355,3 +355,20 @@ test('real preflight pins bytecode and token decimals on either actual chain bef
         await assert.rejects(protocol.preflight(inputs), /NAC token read/);
     }
 });
+
+test('IRM slopes follow each network block time and reject coefficients derived for another block time', () => {
+    const mainnet = manifest('etherlink-mainnet');
+    const shadownet = manifest('etherlink-shadownet');
+    assert.equal(mainnet.ProtocolParameters.markets.USDT.irm.multiplierPerBlock, '2161666667');
+    assert.equal(mainnet.ProtocolParameters.markets.USDT.irm.jumpMultiplierPerBlock, '116250000000');
+    assert.equal(shadownet.ProtocolParameters.markets.USDT.irm.multiplierPerBlock, '11889166667');
+    assert.deepEqual(protocol.irmForBlockTime('USDT', 6000), {
+        baseRatePerBlock: '0', multiplierPerBlock: '12970000000', jumpMultiplierPerBlock: '697500000000', kink: '880000000000000000',
+    });
+    const kink = core.plan(mainnet).annualRates.USDT.utilization['88%'];
+    assert.deepEqual(kink, { borrowAprPercent: 6, supplyAprPercent: 4.75 });
+    mainnet.ProtocolParameters.markets.USDT.irm = protocol.irmForBlockTime('USDT', 6000);
+    assert.throws(() => protocol.validateManifest(mainnet), /USDT IRM must match the agreed annual curve at the 1000 ms/);
+    shadownet.ProtocolParameters.markets.XTZ.irm.multiplierPerBlock = '1';
+    assert.throws(() => protocol.validateManifest(shadownet), /XTZ IRM must match/);
+});

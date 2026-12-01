@@ -543,11 +543,17 @@ recorded administrator and must not silently accept a later handoff.
 
 **No activation is included on either network.** Transfers stay paused; mint,
 borrow, redeem and liquidation remain paused for both listed markets.
-XTZ's borrow cap is zero (a real zero, not unlimited). The other finite caps,
-per-block IRM parameters and price bounds must be supplied explicitly; test
-fixtures are not recommended launch values. Match the intended annualized IRM
-policy to each network's actual block cadence rather than copying L1 rates or
-assuming every runtime/network has identical block times.
+XTZ's borrow cap is zero (a real zero, not unlimited). The other finite caps
+and price bounds must be supplied explicitly; test fixtures are not recommended
+launch values. IRM accrues per Michelson level, which on Etherlink equals the EVM
+block number. The pipeline therefore derives per-block IRM values from the agreed
+annual USDt curve (historical L1 curve: 6.00% borrow APR at the 88% kink, ≈50% at
+100% utilization) and each profile's `blockTimeMs` in `deploy/network_profiles.json`
+(Mainnet 1000 ms, Shadownet 5500 ms, measured averages). A manifest with
+coefficients for another block time is rejected, and `plan` prints the resulting
+annual borrower/supplier rates. Block time drifts (roughly ±10%), so realized APRs
+drift proportionally; re-measure before Mainnet and update `blockTimeMs` together
+with the frontend `blocksPerMinute` in `src/util/src/const.ts`.
 
 #### Prepare, review and compile without signing
 
@@ -571,8 +577,8 @@ merges explicitly supplied fields into the public `ProtocolParameters` template;
 unknown keys fail. Otherwise fill the public run manifest after preparation.
 Missing input paths are printed by `plan`. Required fields include:
 
-- XTZ/USDT/BTC Pyth feed IDs; caps, per-block IRM values and price bounds for
-  the two markets;
+- XTZ/USDT/BTC Pyth feed IDs; caps and price bounds for the two markets
+  (IRM values are derived, see above);
 - reviewed SHA-256 of raw EVM bytecode for `USDt` and `PythCore`;
 - per-operation `writeLimits.maxFeeMutez` and `maxStorageBytes` (decimal strings).
 

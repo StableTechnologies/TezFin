@@ -22,7 +22,6 @@ function manifest(profile = 'etherlink-shadownet', deployed = false) {
     for (const [symbol, market] of Object.entries(p.markets)) {
         market.supplyCap = '1000000000';
         market.borrowCap = symbol === 'XTZ' ? '0' : '500000000';
-        market.irm = { baseRatePerBlock: '0', multiplierPerBlock: '12970000000', jumpMultiplierPerBlock: '697500000000', kink: '880000000000000000' };
         market.priceBounds = { minPrice: '1', maxPrice: '1000000000000', maxChangeBps: '2000' };
     }
     p.externalCodeHashes = { PythCore: 'a'.repeat(64), USDt: 'b'.repeat(64) };
