@@ -5,7 +5,7 @@ const { execFileSync } = require('node:child_process');
 const { TezosToolkit } = require('@taquito/taquito');
 const { validateKeyHash, validateContractAddress, validateOperation, ValidationResult } = require('@taquito/utils');
 const {
-    config, createTezosClient, deployMichelsonContract, verifyExistingContract, michelineScriptEqual,
+    config, createTezosClient, deployMichelsonContract, verifyExistingContract, michelineScriptEqual, withDeploymentLock,
 } = require('./util.js');
 const { getNetworkProfile, checkNetworkExpectation, resolveNetworkConfig, validateRpcUrl } = require('./network_profiles.js');
 const { assertNetwork } = require('./assert_network.js');
@@ -337,10 +337,7 @@ async function main(argv = process.argv.slice(2)) {
         console.log(JSON.stringify(plan(manifest), null, 2));
         return;
     }
-    const lock = path.join(runDir, 'pipeline.lock');
-    const descriptor = fs.openSync(lock, 'wx', 0o600);
-    try {
-        fs.writeFileSync(descriptor, `${process.pid}\n`);
+    return withDeploymentLock(runDir, async () => {
         if (command === 'compile') {
             const targets = selectedTargets(options.target);
             requireRisk(manifest, targets);
@@ -353,10 +350,7 @@ async function main(argv = process.argv.slice(2)) {
         } else {
             await recoverCore(manifest, runDir, options);
         }
-    } finally {
-        fs.closeSync(descriptor);
-        fs.unlinkSync(lock);
-    }
+    });
 }
 
 if (require.main === module) {

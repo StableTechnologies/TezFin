@@ -291,12 +291,12 @@ function writeDeployResult(jsonPath, data) {
     fs.writeFileSync(jsonPath, data + os.EOL)
 }
 
-async function fetchOnChainScript(tezos, address) {
-    return tezos.rpc.getScript(address);
+async function fetchOnChainScript(tezos, address, block) {
+    return tezos.rpc.getScript(address, { block });
 }
 
-async function fetchOnChainStorage(tezos, address) {
-    return tezos.rpc.getStorage(address);
+async function fetchOnChainStorage(tezos, address, block) {
+    return tezos.rpc.getStorage(address, { block });
 }
 
 // Micheline JSON from the RPC and from SmartPy's compiled output can differ in key
@@ -430,10 +430,10 @@ async function enforceDeploymentPreflight(deployResultPath, networkProfile, chai
 // trust it enough to skip re-deploying. This prevents silently reusing a stale or
 // unrelated address just because a key happens to exist in the manifest (e.g. a
 // manifest copied from another network, or an address that was never confirmed).
-async function verifyExistingContract(tezos, address, expectedCode, expectedStorage, directoryName) {
+async function verifyExistingContract(tezos, address, expectedCode, expectedStorage, directoryName, block = 'head', fullStorage = false) {
     let script;
     try {
-        script = await fetchOnChainScript(tezos, address);
+        script = await fetchOnChainScript(tezos, address, block);
     } catch (error) {
         throw new Error(
             `Manifest entry "${directoryName}" points to ${address}, but no contract could be found ` +
@@ -450,8 +450,8 @@ async function verifyExistingContract(tezos, address, expectedCode, expectedStor
         );
     }
 
-    const onChainStorage = await fetchOnChainStorage(tezos, address);
-    if (directoryName.endsWith('_IRM') && !micheline_equal(onChainStorage, expectedStorage)) {
+    const onChainStorage = await fetchOnChainStorage(tezos, address, block);
+    if ((fullStorage || directoryName.endsWith('_IRM')) && !micheline_equal(onChainStorage, expectedStorage)) {
         throw new Error(
             `Manifest entry "${directoryName}" (${address}) has matching code but its immutable IRM ` +
             `parameters do not match the compiled initial storage. Refusing to skip deployment; ` +
@@ -473,6 +473,18 @@ async function verifyExistingContract(tezos, address, expectedCode, expectedStor
         );
     }
     console.log(`[INFO] Verified ${directoryName} at ${address} matches compiled code and critical storage addresses on-chain`);
+}
+
+async function withDeploymentLock(runDir, action) {
+    const lock = path.join(runDir, 'pipeline.lock');
+    const descriptor = fs.openSync(lock, 'wx', 0o600);
+    try {
+        fs.writeFileSync(descriptor, `${process.pid}\n`);
+        return await action();
+    } finally {
+        fs.closeSync(descriptor);
+        fs.unlinkSync(lock);
+    }
 }
 
 async function runDeployment(compiledContractsPath, deployResultPath, overrides = {}) {
@@ -602,5 +614,6 @@ module.exports = {
     extractAddressBindings,
     diffAddressBindings,
     verifyExistingContract,
+    withDeploymentLock,
     enforceDeploymentPreflight,
 }

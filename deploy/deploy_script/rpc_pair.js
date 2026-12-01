@@ -33,23 +33,25 @@ function evmBlock(block, expectedLevel) {
     return { level, timestamp, hash: block.hash };
 }
 
+async function evmRpc(evm, method, params) {
+    const result = await rpcJson(evm, `EVM ${method} RPC`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    if (result?.error) {
+        throw new Error(`EVM ${method} RPC error ${result.error.code}: ${result.error.message}`);
+    }
+    if (result?.result === undefined || result.result === null) throw new Error(`EVM ${method} RPC returned no result`);
+    return result.result;
+}
+
 async function checkRpcPair(expectedProfile, configuration, { now = Date.now } = {}) {
     const expected = getNetworkProfile(expectedProfile);
     if (!expectedProfile.startsWith('etherlink-')) throw new Error('RPC pair checks require an Etherlink profile');
     const michelson = validateRpcUrl(configuration.tezosNode, 'Michelson RPC');
     const evm = validateRpcUrl(configuration.evmNode, 'EVM RPC');
     const getHeader = (block) => rpcJson(`${michelson}/chains/main/blocks/${block}/header`, 'Michelson header RPC');
-    const evmCall = async (method, params) => {
-        const result = await rpcJson(evm, `EVM ${method} RPC`, {
-            method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        });
-        if (result?.error) {
-            throw new Error(`EVM ${method} RPC error ${result.error.code}: ${result.error.message}`);
-        }
-        if (result?.result === undefined || result.result === null) throw new Error(`EVM ${method} RPC returned no result`);
-        return result.result;
-    };
+    const evmCall = (method, params) => evmRpc(evm, method, params);
     const [chainId, evmChainId] = await Promise.all([
         rpcJson(`${michelson}/chains/main/chain_id`, 'Michelson chain-id RPC'),
         evmCall('eth_chainId', []),
@@ -91,4 +93,4 @@ async function checkRpcPair(expectedProfile, configuration, { now = Date.now } =
     };
 }
 
-module.exports = { checkRpcPair };
+module.exports = { checkRpcPair, evmRpc, rpcJson, michelsonBlock };

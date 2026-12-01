@@ -508,6 +508,149 @@ The unresolved deployment journal remains authoritative after lock cleanup.
 Run artifacts under `TezFinBuild/l2_runs/` are ignored by Git; keep them and the
 terminal log as deployment evidence.
 
+#### Deployment-wide read-only verification
+
+The [deployment checker](deploy/deploy_script/check_deployment.js) is independent
+of the core-only deployment pipeline. Its expected inventory and state are
+explicit input, not a hardcoded list of three contracts or an empty/paused
+Comptroller requirement. It checks markets, shared IRMs, tokens, external
+dependencies and configured/post-handoff contracts as well as protocol core.
+USDt is a Michelson FA2 underlying; its market uses the existing CFA2 path.
+EVM entries describe only Pyth Core and its oracle dependencies; price updates
+use the upstream price_pusher.
+
+Run from the repository root:
+
+```sh
+npm run check:deployment --prefix deploy/deploy_script -- \
+  --profile etherlink-shadownet \
+  --manifest "$L2_RUN_DIR/manifest.json" \
+  --checks "$L2_RUN_DIR/postdeploy-checks.json"
+```
+
+`--checks` is a reviewed JSON expected-state document (`schemaVersion: 1`).
+Its `contracts` object must enumerate every expected contract, independently of
+which addresses happen to be present in the deployment manifest. A missing
+expected address, any uncovered contract address anywhere in the manifest,
+unknown contract kind, unsupported assertion or misspelled check fails explicitly.
+This is not a best-effort scan of only the entries it can recognize.
+
+The manifest supplies addresses, `chainId`, `network` (Michelson RPC), and for
+Etherlink also `evmChainId` and optionally `evmNode` (otherwise the profile's public
+default). The CLI profile must match its binding. All registered profiles are
+accepted; Etherlink checks both interfaces, while legacy profiles check Michelson.
+RPC overrides do not rebind the manifest. Mainnet is read-only here: no signing
+key, wallet, confirmation, compilation, deployment or configuration call is used.
+
+Example checks document **fragment** (replace paths/hashes and add every contract
+in the actual deployment, including Comptroller, Oracle and each market):
+
+```json
+{
+  "schemaVersion": 1,
+  "contracts": {
+    "Governance": {
+      "kind": "michelson",
+      "artifact": "Governance-run/artifact.json",
+      "expectedStorage": {
+        "path": "expected/governance-storage.json",
+        "sha256": "<reviewed expected-storage file SHA-256>"
+      },
+      "storage": [
+        {"path": ["administrator"], "equals": {"$ref": "AdminAddress"}},
+        {"path": ["pendingAdministrator"], "equals": null}
+      ]
+    },
+    "SharedRate": {
+      "kind": "michelson",
+      "artifact": "SharedRate-run/artifact.json",
+      "fullStorage": true
+    },
+    "USDt": {
+      "kind": "michelson",
+      "artifact": "USDt-run/artifact.json",
+      "storage": [
+        {"path": ["token_metadata", {"key": {"$ref": "USDtTokenId"}}, "token_info", {"key": "decimals"}], "equals": "36"}
+      ]
+    },
+    "PythCore": {
+      "kind": "evm",
+      "codeSha256": "<reviewed Pyth Core deployed-bytecode SHA-256>"
+    }
+  }
+}
+```
+
+- Addresses default to the corresponding manifest key. `address: {"$ref":
+  "OtherManifestKey"}` can select an alias. `$ref` also resolves manifest values
+  inside expectations, view inputs and composite map keys; it never loads secrets.
+- A Michelson `artifact` is either an existing artifact JSON path or an inline
+  object with `contractPath`, `storagePath`, `contractSha256`, `storageSha256`.
+  This supports both run-specific artifacts and legacy compile outputs without
+  requiring a core journal. Paths inside artifact JSON resolve relative to that
+  file; inline paths resolve relative to the checks document. Preview artifacts,
+  changed file hashes and conflicting declared compile bindings are rejected.
+- Michelson code and role-aware address bindings reuse deployment verification.
+  `expectedStorage` optionally provides a separately hashed **Micheline JSON**
+  baseline for configured storage/admin handoff, rather than constructor storage.
+  IRMs named `*_IRM` retain their full-storage comparison; `fullStorage: true`
+  enables it under any contract name. Other mutable balances/counters are not
+  compared wholesale unless requested.
+- For an external Michelson contract without local artifacts, use `codeSha256`
+  instead. This is SHA-256 of `JSON.stringify(canonicalizeMicheline(script.code))`,
+  using the existing helper in `util.js`. Its explicit storage/view assertions
+  still run. EVM hashes instead cover **raw deployed bytecode bytes**, not hex text.
+- `storage` assertions operate on SDK-decoded storage. A path segment string
+  selects a record field; `{"key": VALUE}` performs a map/big-map lookup. For
+  example, `["markets", {"key": {"$ref": "CUSDt"}}, "borrowPaused"]`.
+  Enumerable maps support `sizeEquals`; listing two markets can be expected and
+  verified instead of rejected. Big-map reads use the same pinned block.
+  For FA2 USDt, verify token metadata at the expected token ID and CUSDt's
+  `fa2_TokenAddress`/`tokenId` links. FA2 metadata bytes `"36"` encode `"6"` decimals;
+  these values are read through the Michelson interface.
+- Each assertion has `path` and exactly one of `equals`, `min`, `max`,
+  `sizeEquals`, `maxAgeSeconds`. Write chain integers as decimal strings.
+  `maxAgeSeconds` checks Unix seconds/ISO timestamps against the snapshot's
+  timestamp and rejects future values as well as stale ones.
+- `views` contains `{name, input, assertions}` for read-only Michelson views,
+  with raw Micheline inputs/results. Optional `source` is a public address or
+  `$ref`; the default is `OriginatorAddress`. Price/age assertions can inspect
+  paths such as `["args", "1", "int"]` and `["args", "0", "string"]`.
+- EVM `calls` contains `{data, assertions}` and only performs `eth_call`.
+  `slots` contains `{slot, assertions}` for `eth_getStorageAt`, including Pyth proxy
+  implementation-slot checks. `{"word": N}` selects a static 32-byte ABI word;
+  add `"signed": true` for signed int256. For Pyth's price tuple, word 0 can be
+  required positive and word 3 checked with `maxAgeSeconds`. Empty paths compare
+  the entire raw result. The checker does not guess Pyth ABI or proxy slots.
+- Optional `accounts: ["UpdaterAddress"]` explicitly identifies non-deployment
+  public price_pusher account references. EVM accounts must have empty bytecode, so a Pyth contract
+  cannot be silently excluded by labelling it an account. Contract accounts must
+  be described as contracts.
+
+Every contract is checked at one snapshot. Michelson reads and views use its
+block **hash**, with no fallback to `head`. Etherlink EVM reads use the common
+block level; its hash is checked again after verification to detect snapshot
+changes. Missing archive data fails rather than weakening the checks.
+
+An existing `deployment-state.json` is checked for unresolved/mismatched stages
+and conflicting artifact hashes. It is not mandatory for legacy deployments;
+absence is recorded, not represented as proof of origination confirmation.
+The same `pipeline.lock` prevents concurrent deployment/recovery/checking of a
+run. Inputs and artifacts are never rewritten.
+
+A new `postdeploy-check-<uuid>.json` is saved beside the manifest. Optional
+`--output /path/to/new-result.json` selects a new filename; existing files and
+reserved manifest/checks/journal/lock filenames are protected. The output
+directory must already exist. Reports include input/artifact hashes, inventory,
+RPC snapshot and individual PASS/FAIL results. Local/RPC prerequisites stop
+dependent checks; contract failures do not hide results for other contracts.
+Only overall PASS exits `0`; all failures exit nonzero.
+
+Expected state is authored/reviewed independently, not learned from the very
+chain state being verified. This checks deployment integrity and declared
+configuration; it does not prove FA2 transfer/accounting behavior, run Pyth
+price_pusher, or replace live market E2E.
+
 #### Scope of this pipeline stage
 
 This stage provides market-independent core orchestration: isolated manifests,
