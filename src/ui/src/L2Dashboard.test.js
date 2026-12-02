@@ -158,3 +158,23 @@ test('withdraw validation tolerates the empty initial amount and limit under Big
         BigNumber.DEBUG = previous;
     }
 });
+
+test('borrow validation uses market cash, not fToken supply minus underlying debt', () => {
+    const { useBorrowErrorText } = jest.requireActual('./util/modalHooks');
+    store.dispatch({
+        type: 'GET_ALL_MARKET_DATA',
+        payload: [{
+            assetType: 'USDT', title: 'USDt', marketSize: '100000000', totalBorrowed: '50000000', available: new BigNumber('10000000')
+        }]
+    });
+    const details = {
+        assetType: 'USDT', title: 'USDt', isListed: true, borrowPaused: false, valuationAvailable: true, usdPrice: '1'
+    };
+    const Probe = ({ value }) => {
+        const { errorText, disabled } = useBorrowErrorText(value, 1000, details);
+        return <span>{`${value}:${disabled}:${errorText}`}</span>;
+    };
+    render(<Provider store={store}><Probe value="20" /><Probe value="5" /></Provider>);
+    expect(screen.getByText('20:true:You cannot borrow more than the amount available on the market.')).toBeInTheDocument();
+    expect(screen.getByText('5:false:')).toBeInTheDocument();
+});

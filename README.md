@@ -665,9 +665,11 @@ npm run deploy:l2 --prefix deploy/deploy_script -- recover-config \
   --operation-hash "<actual operation hash>"
 ```
 
-Recovery requires the correct chain, operator, destination, zero amount, exact
-parameters, an applied receipt and current matching postconditions. It never
-replays an ambiguous transaction or accepts a failed receipt. Do not remove
+Recovery requires the correct chain, operator, destination, zero amount and exact
+parameters. An applied receipt plus current matching postconditions marks the
+stage confirmed. A `failed`/`backtracked` receipt for that exact transaction marks
+it retryable (`prepared`, with the attempt kept in `failedAttempts`) so the next
+`configure` resends it. It never replays an ambiguous transaction itself. Do not remove
 journal entries to bypass an unresolved outcome.
 
 After successful configuration:

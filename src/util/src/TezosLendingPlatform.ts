@@ -130,9 +130,9 @@ export namespace TezosLendingPlatform {
                     }
                 } else if (isEtherlinkNetwork(protocolAddresses.network)) {
                     try {
-                        oraclePrice = await PriceFeed.GetPrice(
+                        oraclePrice = await PriceFeed.GetValidatedPrice(
                             protocolAddresses.fTokensReverse[fTokenAddress], protocolAddresses.oracle,
-                            head.level, server, protocolAddresses.network,
+                            protocolAddresses.comptroller, fTokenAddress, comptroller.markets[asset], server,
                         );
                     } catch (error) {
                         priceError = describeOracleError(error);

@@ -77,16 +77,11 @@ export const useBorrowErrorText = (tokenValue, borrowLimit, tokenDetails) => {
 
     const { allMarkets } = useSelector((state) => state.market);
 
-    let marketSize;
-    let totalBorrowed;
-    // eslint-disable-next-line array-callback-return
-    allMarkets.map((x) => {
-        if (x.assetType === tokenDetails.assetType) {
-            marketSize = decimalify(x.marketSize.toString(), decimals[x.title], decimals[x.title]);
-            totalBorrowed = decimalify(x.totalBorrowed.toString(), decimals[x.title], decimals[x.title]);
-        }
-    });
-    const availableBorrowAmount = bn(marketSize).minus(bn(totalBorrowed)).toNumber();
+    // Same underlying cash the table shows and CToken checks (CT_INSUFFICIENT_CASH); fToken supply minus debt mixes units.
+    const market = allMarkets.find((x) => x.assetType === tokenDetails.assetType);
+    const availableBorrowAmount = market
+        ? bn(market.available).shiftedBy(-decimals[market.title]).toNumber()
+        : 0;
 
     useEffect(() => {
         if (!tokenDetails.isListed || tokenDetails.borrowPaused) {

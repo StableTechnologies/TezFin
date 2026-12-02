@@ -2,7 +2,10 @@ import { TezosLendingPlatform } from 'tezoslendingplatformjs';
 import { captureWalletSession, assertWalletSession } from '../../util';
 import { addWalletAction, disconnectWalletAction } from './actions';
 import { GET_ACCOUNT } from './types';
-jest.mock('tezoslendingplatformjs', () => ({ TezosLendingPlatform: { GetAccount: jest.fn() } }));
+jest.mock('tezoslendingplatformjs', () => ({
+    TezosLendingPlatform: { GetAccount: jest.fn() },
+    isEtherlinkNetwork: (network) => network === 'etherlink-mainnet' || network === 'etherlink-shadownet'
+}));
 jest.mock('../../util', () => ({ captureWalletSession: jest.fn(), assertWalletSession: jest.fn() }));
 const addresses = { fTokens: { XTZ: 'market' } };
 const markets = { XTZ: {} };
@@ -26,6 +29,16 @@ test('loads only the matching wallet account', async () => {
     await addWalletAction('account-a', 'rpc', addresses, {}, markets)(dispatch);
     expect(captureWalletSession).toHaveBeenCalledWith('account-a');
     expect(dispatch).toHaveBeenCalledWith({ type: GET_ACCOUNT, payload: expect.objectContaining({ address: 'account-a' }) });
+});
+test('legacy networks keep healthy market balances when one market failed to load, Etherlink waits for all', async () => {
+    const legacy = { network: 'mainnet', fTokens: { XTZ: 'market', USDT: 'broken' } };
+    const dispatch = jest.fn();
+    await addWalletAction('account-a', 'rpc', legacy, {}, markets)(dispatch);
+    expect(TezosLendingPlatform.GetAccount).toHaveBeenCalledWith('account-a', markets, {}, legacy, 'rpc');
+    TezosLendingPlatform.GetAccount.mockClear();
+    await addWalletAction('account-a', 'rpc', { ...legacy, network: 'etherlink-shadownet' }, {}, markets)(dispatch);
+    expect(TezosLendingPlatform.GetAccount).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenLastCalledWith({ type: GET_ACCOUNT, payload: { address: 'account-a' } });
 });
 test('does not publish a balance response superseded by a newer request', async () => {
     const dispatch = jest.fn();

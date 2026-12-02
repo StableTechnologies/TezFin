@@ -237,14 +237,56 @@ test('unknown configuration submission blocks both configuration and new origina
         getBlock: async () => ({ operations: [[{ hash: OPERATION, contents: [transaction] }]] }),
     } };
     const options = { stage: 'pyth-core', block: '123', 'operation-hash': OPERATION };
-    await assert.rejects(protocol.recoverConfiguration(inputs, directory, options, write, {
+    const recover = () => protocol.recoverConfiguration(inputs, directory, options, write, {
         createToolkit: () => toolkit, verifyStage: deps.verifyStage,
-    }), /exact applied/);
+    });
+    transaction.destination = 'KT1-other';
+    await assert.rejects(recover(), /exact applied or failed/);
+    transaction.destination = stage.params.to;
     transaction.metadata.operation_result.status = 'applied';
-    await protocol.recoverConfiguration(inputs, directory, options, write, { createToolkit: () => toolkit, verifyStage: deps.verifyStage });
+    await recover();
     state = read(file);
     assert.equal(state.stages['pyth-core'].status, 'confirmed');
     await protocol.configure(inputs, directory, write, deps);
+});
+
+test('an included failed configuration transaction is recoverable and the stage is retried, not confirmed', async (t) => {
+    const { directory, inputs } = setup(t);
+    const deps = services(directory, inputs);
+    await core.deployCore(inputs, directory, protocol.TARGETS, deps);
+    const failedHash = 'onuBRncWH2cr9koiZ34Cx4tVrnpS2LWd6eGNy4oeNQWy1vHoBr5';
+    await assert.rejects(protocol.configure(inputs, directory, write, {
+        ...deps, sendTransaction: async (_, __, ___, onInjected) => {
+            await onInjected(failedHash);
+            throw new Error('Block does not prove the exact applied configuration transaction');
+        },
+    }), /exact applied/);
+    const file = path.join(directory, 'configuration-state.json');
+    const stage = read(file).stages['pyth-core'];
+    assert.equal(stage.status, 'injected');
+    await assert.rejects(protocol.configure(inputs, directory, write, deps), /recover-config/);
+    const contents = [
+        { kind: 'reveal', source: SOURCE, metadata: { operation_result: { status: 'backtracked' } } },
+        { kind: 'transaction', source: SOURCE, destination: stage.params.to, amount: '0',
+            parameters: stage.params.parameter, metadata: { operation_result: { status: 'failed' } } },
+    ];
+    const toolkit = { rpc: {
+        getChainId: async () => inputs.chainId,
+        getBlock: async () => ({ operations: [[{ hash: failedHash, contents }]] }),
+    } };
+    let verified = false;
+    await protocol.recoverConfiguration(inputs, directory, { stage: 'pyth-core', block: '77' }, write, {
+        createToolkit: () => toolkit, verifyStage: async () => { verified = true; },
+    });
+    let state = read(file);
+    assert.equal(verified, false);
+    assert.equal(state.stages['pyth-core'].status, 'prepared');
+    assert.deepEqual(state.stages['pyth-core'].failedAttempts, [{ operationHash: failedHash, block: '77' }]);
+    await protocol.configure(inputs, directory, write, deps);
+    state = read(file);
+    assert.equal(state.stages['pyth-core'].status, 'confirmed');
+    assert.equal(state.stages['pyth-core'].operationHash, OPERATION);
+    assert.deepEqual(state.stages['pyth-core'].failedAttempts, [{ operationHash: failedHash, block: '77' }]);
 });
 
 test('full originations use the existing recovery path including markets and IRMs', async (t) => {

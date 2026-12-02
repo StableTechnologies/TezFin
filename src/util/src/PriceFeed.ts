@@ -43,4 +43,30 @@ export namespace PriceFeed {
         // result is pair(timestamp, nat) — second element is the price
         return bigInt(result['1'].toString());
     }
+
+    /**
+     * Mirrors Comptroller.updateAssetPricesWithView: bounds and max-change are checked against the
+     * Comptroller's last stored price, so a quote that the transaction would reject is never shown as usable.
+     */
+    export async function GetValidatedPrice(
+        asset: AssetType,
+        oracle: string,
+        comptroller: string,
+        cToken: string,
+        market: { price: bigInt.BigInteger; priceExp?: bigInt.BigInteger; priceTimestamp?: string },
+        server: string,
+    ): Promise<bigInt.BigInteger> {
+        if (!market.priceExp || market.priceExp.isZero() || market.priceTimestamp === undefined) {
+            throw new Error('Comptroller market price state is unavailable');
+        }
+        const contract = await getContract(server, oracle);
+        const result = await contract.contractViews
+            .getValidatedPrice({
+                comptroller, cToken, requestedAsset: `${asset}-USD`,
+                previousPrice: market.price.divide(market.priceExp).toString(),
+                previousTimestamp: market.priceTimestamp,
+            })
+            .executeView({ viewCaller: oracle });
+        return bigInt(result['1'].toString());
+    }
 }

@@ -439,7 +439,9 @@ async function configure(manifest, runDir, writeJson, overrides = {}) {
             await services.verifyStage(tezos, manifest, stage);
             continue;
         }
-        state.stages[stage.id] = { status: 'submitting', intentHash, params, checks: stage.checks };
+        const failedAttempts = state.stages[stage.id]?.failedAttempts;
+        state.stages[stage.id] = { status: 'submitting', intentHash, params, checks: stage.checks,
+            ...(failedAttempts ? { failedAttempts } : {}) };
         writeJson(file, state);
         try {
             await services.sendTransaction(tezos, params, manifest.ProtocolParameters.writeLimits, async (hash) => {
@@ -544,15 +546,28 @@ function normalizeParameter(node) {
     return node;
 }
 
-function verifyTransactionReceipt(block, hash, source, params) {
+const FAILED_STATUSES = ['failed', 'backtracked', 'skipped'];
+
+// Returns 'applied' or 'failed' for the exact included transaction; anything else is not proof of an outcome.
+function transactionReceiptOutcome(block, hash, source, params) {
     const operation = block.operations.flat().find((item) => item.hash === hash);
     const transactions = operation?.contents.filter((item) => item.kind === 'transaction') ?? [];
     const tx = transactions[0];
     if (transactions.length !== 1 || operation.contents.some((item) =>
-        !['reveal', 'transaction'].includes(item.kind) || item.source !== source ||
-        item.metadata?.operation_result?.status !== 'applied') ||
+        !['reveal', 'transaction'].includes(item.kind) || item.source !== source) ||
         tx.destination !== params.to || tx.amount !== '0' ||
         !micheline_equal(normalizeParameter(tx.parameters), normalizeParameter(params.parameter))) {
+        return undefined;
+    }
+    const statuses = operation.contents.map((item) => item.metadata?.operation_result?.status);
+    if (statuses.every((status) => status === 'applied')) return 'applied';
+    // A manager batch is atomic: a failed transaction leaves nothing applied.
+    if (statuses.every((status) => FAILED_STATUSES.includes(status))) return 'failed';
+    return undefined;
+}
+
+function verifyTransactionReceipt(block, hash, source, params) {
+    if (transactionReceiptOutcome(block, hash, source, params) !== 'applied') {
         throw new Error('Block does not prove the exact applied configuration transaction');
     }
 }
@@ -572,7 +587,16 @@ async function recoverConfiguration(manifest, runDir, options, writeJson, overri
     const tezos = (overrides.createToolkit ?? ((rpc) => new TezosToolkit(rpc)))(manifest.network);
     checkNetworkExpectation(manifest.networkProfile, manifest.networkProfile, await tezos.rpc.getChainId(), manifest.network);
     const block = await tezos.rpc.getBlock({ block: options.block });
-    verifyTransactionReceipt(block, hash, manifest.OriginatorAddress, stage.params);
+    const outcome = transactionReceiptOutcome(block, hash, manifest.OriginatorAddress, stage.params);
+    if (outcome === 'failed') {
+        // The exact transaction is included and had no effect, so the stage can be retried by configure.
+        const failedAttempts = [...(stage.failedAttempts ?? []), { operationHash: hash, block: options.block }];
+        state.stages[options.stage] = { status: 'prepared', intentHash: stage.intentHash, params: stage.params,
+            checks: stage.checks, failedAttempts };
+        writeJson(file, state);
+        return state;
+    }
+    if (outcome !== 'applied') throw new Error('Block does not prove the exact applied or failed configuration transaction');
     await (overrides.verifyStage ?? verifyStage)(tezos, manifest, stage);
     state.stages[options.stage] = { ...stage, status: 'confirmed', operationHash: hash, recoveredBlock: options.block };
     writeJson(file, state);

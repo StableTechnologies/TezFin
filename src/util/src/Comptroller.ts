@@ -15,6 +15,8 @@ export namespace Comptroller {
         mintPaused: boolean;
         redeemPaused: boolean;
         price: bigInt.BigInteger;
+        priceExp?: bigInt.BigInteger;
+        priceTimestamp?: string;
         updateLevel: number;
         supplyCap?: bigInt.BigInteger;
     }
@@ -54,6 +56,8 @@ export namespace Comptroller {
                         mintPaused: recoveryMode || marketEntry.mintPaused,
                         redeemPaused: guardMarketEntry.redeemPaused ?? marketEntry.redeemPaused ?? false,
                         price: bigInt(marketEntry.price.toString()),
+                        priceExp: marketEntry.priceExp === undefined ? undefined : bigInt(marketEntry.priceExp.toString()),
+                        priceTimestamp: marketEntry.priceTimestamp === undefined ? undefined : String(marketEntry.priceTimestamp),
                         updateLevel: Number(marketEntry.updateLevel.toString()),
                         supplyCap: marketEntry.supplyCap === undefined ? undefined : bigInt(marketEntry.supplyCap.toString()),
                     };
