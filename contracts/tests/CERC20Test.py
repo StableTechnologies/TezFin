@@ -1,6 +1,7 @@
 import smartpy as sp
 
 CERC20 = sp.io.import_script_from_url("file:contracts/CERC20.py")
+CXTZ = sp.io.import_script_from_url("file:contracts/CXTZ.py")
 NAC = sp.io.import_script_from_url("file:contracts/tests/mock/NacERC20Mock.py")
 CMPT = sp.io.import_script_from_url("file:contracts/tests/mock/ComptrollerMock.py")
 REAL_CMPT = sp.io.import_script_from_url("file:contracts/Comptroller.py")
@@ -41,9 +42,9 @@ class TestMarket(CERC20.CERC20):
         self.data.evmAliases[sp.self_address] = MARKET_EVM
 
 
-class TestStateComptroller(REAL_CMPT.Comptroller):
+class TestStateComptroller(REAL_CMPT.EtherlinkComptroller):
     def __init__(self):
-        REAL_CMPT.Comptroller.__init__(
+        REAL_CMPT.EtherlinkComptroller.__init__(
             self, sp.address(BOB), sp.address(BOB), sp.nat(5 * 10 ** 17), sp.nat(105 * 10 ** 16))
 
     @sp.entry_point
@@ -92,12 +93,12 @@ def lifecycle():
     bob = sp.address(BOB)
     gateway.fund(owner=ALICE_BYTES, amount=1000)
     market.accrueInterest().run(sender=alice, level=1)
-    market.mint(100).run(sender=alice, level=1, valid=False, exception="MOCK_INSUFFICIENT_ALLOWANCE")
+    market.mint(amount=100, minShares=100).run(sender=alice, level=1, valid=False, exception="MOCK_INSUFFICIENT_ALLOWANCE")
     gateway.approve(spender=ALICE_BYTES, amount=1000).run(sender=alice)
-    market.mint(100).run(sender=alice, level=1, valid=False, exception="MOCK_INSUFFICIENT_ALLOWANCE")
+    market.mint(amount=100, minShares=100).run(sender=alice, level=1, valid=False, exception="MOCK_INSUFFICIENT_ALLOWANCE")
     gateway.approve(spender=MARKET_EVM, amount=1000).run(sender=alice)
-    market.mint(100).run(sender=alice, level=1)
-    market.mint(100).run(sender=alice, level=1)
+    market.mint(amount=100, minShares=100).run(sender=alice, level=1)
+    market.mint(amount=100, minShares=100).run(sender=alice, level=1)
     scenario.verify(market.data.ledger[alice].balance == 200)
     scenario.verify(gateway.data.allowances[sp.pair(ALICE_BYTES, MARKET_EVM)] == 800)
     market.borrow(20).run(sender=alice, level=1)
@@ -118,11 +119,18 @@ def lifecycle():
     market.reduceReserves(2).run(sender=bob, level=2)
     cash(scenario, market, gateway)
     scenario.verify(market.data.totalReserves == 3)
-    # Donations are reconciled by accrueInterest, never priced from a stale cash cache.
+    accountedCash = scenario.compute(market.data.currentCash)
     gateway.fund(owner=MARKET_EVM, amount=7)
-    market.mint(1).run(sender=alice, level=2, valid=False, exception="ERC20_CASH_CHANGED_ACCRUE_FIRST")
     market.accrueInterest().run(sender=alice, level=3)
-    cash(scenario, market, gateway)
+    scenario.verify(market.data.currentCash == accountedCash)
+    market.mint(amount=10, minShares=0).run(sender=alice, level=3, valid=False,
+                                            exception="ERC20_MIN_SHARES_REQUIRED")
+    market.mint(amount=10, minShares=11).run(sender=alice, level=3, valid=False,
+                                             exception="ERC20_MIN_SHARES_NOT_MET")
+    market.mint(amount=10, minShares=10).run(sender=alice, level=3)
+    market.redeem(10).run(sender=alice, level=3)
+    scenario.verify(gateway.data.balances[MARKET_EVM] == market.data.currentCash + 7)
+    scenario.verify(market.data.currentCash == accountedCash)
     market.borrow(1).run(sender=alice, level=3, amount=sp.mutez(1),
                          valid=False, exception="ERC20_TEZ")
 
@@ -141,12 +149,39 @@ def production_comptroller():
     gateway.fund(owner=ALICE_BYTES, amount=1000)
     gateway.approve(spender=MARKET_EVM, amount=1000).run(sender=alice)
     market.accrueInterest().run(sender=alice, level=1)
-    market.mint(100).run(sender=alice, level=1)
-    market.mint(100).run(sender=alice, level=1)
-    market.mint(1).run(sender=alice, level=1, valid=False, exception=REAL_CMPT.EC.CMPT_SUPPLY_CAP_EXCEEDED)
+    market.mint(amount=100, minShares=100).run(sender=alice, level=1)
+    market.mint(amount=100, minShares=100).run(sender=alice, level=1)
+    market.mint(amount=1, minShares=1).run(sender=alice, level=1, valid=False, exception=REAL_CMPT.EC.CMPT_SUPPLY_CAP_EXCEEDED)
     comptroller.seedPrice(market.address).run(level=1)
     comptroller.seedLiquidity(alice).run(level=1)
     market.borrow(10).run(sender=alice, level=1)
+    xtz = CXTZ.CXTZ(comptroller.address, market.data.interestRateModel, bob,
+                    sp.big_map(tkey=sp.TString, tvalue=sp.TBytes), {"decimals": sp.bytes("0x36")})
+    scenario += xtz
+    xtz.accrueInterest().run(level=1)
+    collateral = xtz.address
+    comptroller.supportMarket(cToken=collateral, name="XTZ", priceExp=1).run(sender=bob, level=1)
+    comptroller.seedPrice(collateral).run(level=1)
+    for token in [market.address, collateral]:
+        comptroller.setLiquidatePaused(cToken=token, state=False).run(sender=bob, level=1)
+    comptroller.setSeizeEligibility(cToken=collateral, state=True).run(sender=alice, level=1, valid=False)
+    comptroller.setCollateralFactor(cToken=collateral, newCollateralFactor=1).run(
+        sender=bob, level=1, valid=False, exception="CMPT_COLLATERAL_NOT_SEIZE_ELIGIBLE")
+    comptroller.setSeizeEligibility(cToken=collateral, state=True).run(sender=bob, level=1)
+    comptroller.enterMarkets([market.address]).run(sender=alice, level=1)
+    comptroller.liquidateBorrowAllowed(cTokenBorrowed=market.address, cTokenCollateral=market.address,
+                                    borrower=alice, liquidator=bob, repayAmount=1).run(
+        sender=market.address, level=1, valid=False, exception="CMPT_COLLATERAL_NOT_SEIZE_ELIGIBLE")
+    comptroller.liquidateBorrowAllowed(cTokenBorrowed=market.address, cTokenCollateral=collateral,
+                                    borrower=alice, liquidator=bob, repayAmount=1).run(
+        sender=market.address, level=1, valid=False, exception="CMPT_COLLATERAL_NOT_PLEDGED")
+    comptroller.setCollateralFactor(cToken=collateral, newCollateralFactor=10 ** 17).run(sender=bob, level=1)
+    comptroller.setSeizeEligibility(cToken=collateral, state=False).run(
+        sender=bob, level=1, valid=False, exception="CMPT_COLLATERAL_FACTOR_NOT_ZERO")
+    comptroller.enterMarkets([collateral]).run(sender=alice, level=1)
+    comptroller.setCollateralFactor(cToken=collateral, newCollateralFactor=0).run(sender=bob, level=1)
+    comptroller.liquidateBorrowAllowed(cTokenBorrowed=market.address, cTokenCollateral=collateral,
+                                    borrower=alice, liquidator=bob, repayAmount=1).run(sender=market.address, level=1)
     market.repayBorrow(10).run(sender=alice, level=1)
     market.redeem(10).run(sender=alice, level=1)
     gateway.setMode(1)
@@ -164,7 +199,7 @@ def failures():
     gateway.fund(owner=ALICE_BYTES, amount=1000)
     gateway.approve(spender=MARKET_EVM, amount=1000).run(sender=alice)
     market.accrueInterest().run(sender=alice, level=1)
-    market.mint(200).run(sender=alice, level=1)
+    market.mint(amount=200, minShares=200).run(sender=alice, level=1)
     market.borrow(20).run(sender=alice, level=1)
     for mode, error in [
         (1, "ERC20_TRANSFER_FAILED"), (2, "MOCK_EVM_REVERT"),
@@ -174,7 +209,7 @@ def failures():
         (9, "ERC20_INEXACT_TRANSFER"), (10, "ERC20_TRANSFER_FAILED"),
     ]:
         gateway.setMode(mode)
-        market.mint(10).run(sender=alice, level=1, valid=False, exception=error)
+        market.mint(amount=10, minShares=10).run(sender=alice, level=1, valid=False, exception=error)
         market.borrow(1).run(sender=alice, level=1, valid=False, exception=error)
         market.repayBorrow(1).run(sender=alice, level=1, valid=False, exception=error)
         market.redeem(1).run(sender=alice, level=1, valid=False, exception=error)
@@ -186,7 +221,7 @@ def failures():
         scenario.verify(gateway.data.allowances[sp.pair(ALICE_BYTES, MARKET_EVM)] == 800)
         cash(scenario, market, gateway)
     gateway.setMode(0)
-    market.mint(10000).run(sender=alice, level=1, valid=False, exception="ERC20_INSUFFICIENT_BALANCE")
+    market.mint(amount=10000, minShares=10000).run(sender=alice, level=1, valid=False, exception="ERC20_INSUFFICIENT_BALANCE")
     market.receiveErc20Result(CERC20.TRUE_WORD).run(
         sender=alice, valid=False, exception="ERC20_INVALID_CALLBACK_SENDER")
     market.receiveErc20Result(CERC20.TRUE_WORD).run(
@@ -194,7 +229,7 @@ def failures():
     market.finishErc20Transfer().run(sender=alice, valid=False, exception="ERC20_NOT_INTERNAL")
     market.executeErc20Transfer().run(sender=alice, valid=False, exception="ERC20_NOT_INTERNAL")
     comptroller.setMintAllowed(False)
-    market.mint(1).run(sender=alice, level=1, valid=False)
+    market.mint(amount=1, minShares=1).run(sender=alice, level=1, valid=False)
     cash(scenario, market, gateway)
 
 

@@ -224,6 +224,9 @@ both the JavaScript deployer and Python compile configuration.
 | `etherlink-mainnet` | `NetXohUVN5QWR4f` | 42793 | `deploy.etherlink-mainnet.json` |
 | `etherlink-shadownet` | `NetXtLrzvQDobza` | 127823 | `deploy.etherlink-shadownet.json` |
 
+Tezos L1 Shadownet (`shadownet` profile and the legacy dashboard) is a different
+chain, `NetXsqzbfFenSTS`; the SDK and deployer reject either RPC for the other.
+
 TezFin contracts and markets run on the **Michelson interface of Etherlink L2**.
 The Etherlink USDt underlying is **ERC-20**, not an automatically translated FA2.
 Native XTZ remains on Michelson; the separate CERC20 market uses NAC for ERC-20
@@ -579,7 +582,12 @@ Missing input paths are printed by `plan`. Required fields include:
 
 - XTZ/USDT/BTC Pyth feed IDs; caps and price bounds for the two markets
   (IRM values are derived, see above);
-- reviewed SHA-256 of raw EVM bytecode for `USDt` and `PythCore`;
+- reviewed SHA-256 of raw EVM bytecode for `USDt`, `PythCore` and the Pyth Core
+  ERC-1967 implementation (`externalCodeHashes.PythCoreImplementation`), plus the
+  lowercase implementation address (`externalImplementations.PythCore`). Pyth Core
+  is an upgradeable proxy; preflight reads the implementation slot at the same
+  block as the proxy, and a Pyth upgrade makes preflight and the checker fail until
+  the new implementation is reviewed;
 - per-operation `writeLimits.maxFeeMutez` and `maxStorageBytes` (decimal strings).
 
 `inspect` performs read-only pair/bytecode/6-decimal checks, verifies the gateway
@@ -600,10 +608,9 @@ and `approvalDigest`. It does not choose caps/IRMs/bounds or approve them for yo
 npm run deploy:l2 --prefix deploy/deploy_script -- compile --run-dir "$L2_RUN_DIR"
 ```
 
-Compilation is a preview and never enables deployment of placeholder addresses.
-Deployment freshly compiles every target using actual journaled dependencies.
-`--target NAME` may select one target; prerequisites must already be deployed
-(or clearly substituted only for preview compilation).
+Without `--source-commit`, `compile` is a nondeployable preview. Shadownet deploys
+fresh builds using actual journaled dependencies. Placeholder dependencies are
+accepted only for previews.
 
 #### Operator-run writes, only after review
 
@@ -612,9 +619,7 @@ Use a funded Michelson account matching `OriginatorAddress` and the deploy
 config's public operator binding. Never provide private keys in chat.
 
 ```sh
-export L2_DEPLOY_CONFIRM="$TEZFIN_NETWORK_PROFILE"
-# Mainnet only: copy the exact approvalDigest from the reviewed plan.
-# export L2_MAINNET_DEPLOY_CONFIRM="<reviewed approvalDigest>"
+export L2_DEPLOY_CONFIRM=etherlink-shadownet
 printf '%s' 'Michelson deployment/admin private key: '
 read -r -s TEZOS_PRIVATE_KEY; printf '\n'
 export TEZOS_PRIVATE_KEY
@@ -622,22 +627,50 @@ export TEZOS_PRIVATE_KEY
 npm run deploy:l2 --prefix deploy/deploy_script -- deploy --run-dir "$L2_RUN_DIR"
 npm run deploy:l2 --prefix deploy/deploy_script -- configure --run-dir "$L2_RUN_DIR"
 
-unset TEZOS_PRIVATE_KEY L2_DEPLOY_CONFIRM L2_MAINNET_DEPLOY_CONFIRM
+unset TEZOS_PRIVATE_KEY L2_DEPLOY_CONFIRM
 ```
 
 Before signer initialization, the full path checks both RPCs and the reviewed
 external bytecode/decimals. Fee/storage estimates are bounded before broadcast.
 Mainnet additionally requires `L2_MAINNET_DEPLOY_CONFIRM` to equal the reviewed
 plan digest; changing endpoints, operator, external inputs or parameters
-invalidates it. This digest excludes addresses that the approved origination
-sequence has not created yet; the configuration journal separately binds all
-actual deployed addresses.
+invalidates it. The plan approval alone cannot authorize an origination.
+
+On Mainnet, compile each target in plan order after its dependencies are on-chain:
+
+```sh
+npm run deploy:l2 --prefix deploy/deploy_script -- compile \
+  --run-dir "$L2_RUN_DIR" --target "$TARGET" --source-commit "$REVIEWED_COMMIT"
+```
+
+This keyless command builds an archive of the full reviewed Git commit's compile
+inputs (not the working tree) with SmartPy 0.16.0 and prints the artifact path and
+`artifactApprovalDigest`. Verify the compiler fingerprint and the actual code and
+initial-storage artifacts before approving that digest. The digest also binds
+the target's real dependency addresses and the reviewed plan. With the signing
+key loaded, `L2_DEPLOY_CONFIRM=etherlink-mainnet` and `L2_MAINNET_DEPLOY_CONFIRM`
+set to the reviewed plan digest, set `L2_MAINNET_ARTIFACT_CONFIRM` to the reviewed
+artifact digest and originate exactly one target:
+
+```sh
+npm run deploy:l2 --prefix deploy/deploy_script -- deploy \
+  --run-dir "$L2_RUN_DIR" --target "$TARGET" --artifact "$REVIEWED_ARTIFACT"
+```
+
+Deployment reads those exact files; it never compiles on the Mainnet write path.
+After all originations, `plan` prints `configurationApprovalDigest`, binding the
+complete approved artifact set and all deployed addresses. Review it and set
+`L2_MAINNET_ARTIFACT_CONFIRM` to that value before `configure`. Unset the signer
+and confirmation variables when done.
 
 `configure` verifies the deployment journal, artifacts, code and roles, then
 durably journals each configuration transaction. It sets Pyth Core/age/feeds,
 routes max-age and per-market bounds through **Governance -> Comptroller ->
 Oracle** (not the operator as a fake Comptroller), lists both markets, sets
-collateral factors/caps and registers market/admin/governance aliases.
+seizure eligibility (XTZ only), collateral factors/caps and registers
+market/admin/governance aliases. Liquidations require the borrower to have pledged
+the selected collateral. Setting its collateral factor to zero does not itself
+remove seizure eligibility.
 Reserve factors and protocol seize shares are compiled explicitly into the
 new markets. Every stage checks its postcondition; no unpause is generated.
 Pyth price updates remain an operator-run upstream `price_pusher` responsibility;
@@ -646,8 +679,9 @@ configuration alone does not demonstrate current price availability or live E2E.
 #### Safe resume, recovery and checker inputs
 
 `pipeline.lock`, artifact hashes, per-target bindings and the origination journal
-remain authoritative for the full path. Re-running `deploy` verifies configured
-contracts without requiring an empty Comptroller or re-originating them.
+remain authoritative for the full path. Shadownet `deploy` resumes without
+re-originating existing contracts. Mainnet verifies existing dependencies as
+part of deploying each new approved target.
 `configuration-state.json` separately records submitting/injected/confirmed
 stages, exact transaction parameters, operation hashes and postconditions.
 Confirmation validates the actual inclusion receipt, not just SDK preapply status.
@@ -656,21 +690,24 @@ broadcast is recorded as retryable `prepared` and rethrown; an unknown broadcast
 or confirmation outcome blocks **all** new writes, not just that stage.
 
 Origination recovery uses the existing command with any of the eight target
-names. For a configuration transaction, identify its actual hash and exact
-inclusion block, then run read-only recovery, for example:
+names. An applied origination is recorded as deployed. A `failed`/`backtracked`
+origination whose operation hash is the one journaled for the current attempt, and
+whose operator, code and initial storage match its artifact, moves the target back
+to `prepared` (kept in `failedAttempts`) so the next `deploy` retries it. For a configuration transaction, find the exact inclusion block of the
+hash already recorded in the journal, then run read-only recovery:
 
 ```sh
 npm run deploy:l2 --prefix deploy/deploy_script -- recover-config \
-  --run-dir "$L2_RUN_DIR" --stage pyth-core --block 123456 \
-  --operation-hash "<actual operation hash>"
+  --run-dir "$L2_RUN_DIR" --stage pyth-core --block 123456
 ```
 
 Recovery requires the correct chain, operator, destination, zero amount and exact
 parameters. An applied receipt plus current matching postconditions marks the
 stage confirmed. A `failed`/`backtracked` receipt for that exact transaction marks
 it retryable (`prepared`, with the attempt kept in `failedAttempts`) so the next
-`configure` resends it. It never replays an ambiguous transaction itself. Do not remove
-journal entries to bypass an unresolved outcome.
+`configure` resends it. When no hash was recorded, recovery leaves the stage
+blocked; a manually supplied hash cannot identify that attempt. Do not remove or
+edit journal entries to bypass an unresolved outcome.
 
 After successful configuration:
 
@@ -682,7 +719,8 @@ npm run check:deployment --prefix deploy/deploy_script -- \
 ```
 
 The exporter creates a declared configured/paused baseline for all eight
-Michelson contracts plus the two external EVM contracts. Its expected
+Michelson contracts plus the external EVM contracts (USDt, the Pyth Core proxy
+with its implementation slot, and the reviewed Pyth implementation bytecode). Its expected
 Comptroller storage is derived from compiled storage plus the declared listing,
 not copied from mutable chain state. Existing differing expected-state files
 are not overwritten. This baseline does not claim that markets have been
@@ -1340,6 +1378,12 @@ For the first local UI E2E:
 4. Refresh, supply a small amount of XTZ/USDt, check wallet and supplied amounts,
    then withdraw partially and fully. The USDt supply/repay batch handles
    registration and exact allowance; there is no FA2 operator approval or EVM login.
+   The protected USDt market requires `mint(amount, minShares)` and the dashboard
+   limits slippage, including share rounding, to 10 bps against its pre-submit
+   quote. Point the dashboard at a deployment with this ABI before testing
+   USDt supply. Do not transfer USDt directly to the market: unsolicited
+   transfers are not withdrawable through the market and do not mint shares or
+   change the supplier exchange rate.
 5. Check receipt status and balances after each wallet-signed operation. Supply
    caps and the configured pauses remain authoritative. Restore test pauses and
    rerun the configured/paused deployment checker after draining test deposits.

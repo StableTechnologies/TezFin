@@ -23,6 +23,8 @@ const TOKENS = {
     'etherlink-shadownet': '0xcaF86109F34d74DE0e554FD5E652C412517374fb',
 };
 const GATEWAY = 'KT18oDJJKXMKhfE1bSuAPGp92pYcwVDiqsPw';
+// ERC-1967 implementation slot; Pyth Core is an upgradeable proxy, so the proxy bytecode alone does not pin its logic.
+const IMPLEMENTATION_SLOT = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc';
 const SCALE = 10n ** 18n;
 const SEIZE_SHARE = '4761904761904761';
 const digest = (value) => crypto.createHash('sha256').update(JSON.stringify(canonicalizeMicheline(value))).digest('hex');
@@ -73,7 +75,8 @@ function template(blockTimeMs) {
         feeds: { XTZ: { feedId: null, maxConfidenceBps: 50 }, USDT: { feedId: null, maxConfidenceBps: 10 },
             BTC: { feedId: null, maxConfidenceBps: 25 } },
         markets: { XTZ: market('XTZ', '400000000000000000', '50000000000000000'), USDT: market('USDT', '0', '100000000000000000') },
-        externalCodeHashes: { PythCore: null, USDt: null },
+        externalCodeHashes: { PythCore: null, PythCoreImplementation: null, USDt: null },
+        externalImplementations: { PythCore: null },
         writeLimits: { maxFeeMutez: null, maxStorageBytes: null },
     };
     parameters.markets.XTZ.borrowCap = '0';
@@ -147,6 +150,11 @@ function validateParameters(parameters, blockTimeMs) {
     }
     for (const hash of Object.values(parameters.externalCodeHashes)) {
         if (hash !== null && !/^[0-9a-f]{64}$/.test(hash)) throw new Error('Expected reviewed external bytecode SHA-256');
+    }
+    for (const address of Object.values(parameters.externalImplementations)) {
+        if (address !== null && (!/^0x[0-9a-f]{40}$/.test(address) || /^0x0+$/.test(address))) {
+            throw new Error('Expected a reviewed lowercase nonzero EVM implementation address');
+        }
     }
     for (const [key, value] of Object.entries(parameters.writeLimits)) {
         if (value !== null) nat(value, key, BigInt(Number.MAX_SAFE_INTEGER), 1n);
@@ -248,6 +256,16 @@ async function inspect(manifest) {
         if (typeof code !== 'string' || !/^0x(?:[0-9a-fA-F]{2})+$/.test(code)) throw new Error(`${name} has no EVM bytecode`);
         hashes[name] = codeHash(code);
     }
+    const slot = await evmRpc(manifest.evmNode, 'eth_getStorageAt', [manifest.PythCore, IMPLEMENTATION_SLOT, block]);
+    if (typeof slot !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(slot) || BigInt(slot) === 0n || BigInt(slot) >> 160n !== 0n) {
+        throw new Error('PythCore has no ERC-1967 implementation');
+    }
+    const implementation = `0x${slot.slice(-40).toLowerCase()}`;
+    const implementationCode = await evmRpc(manifest.evmNode, 'eth_getCode', [implementation, block]);
+    if (typeof implementationCode !== 'string' || !/^0x(?:[0-9a-fA-F]{2})+$/.test(implementationCode)) {
+        throw new Error('PythCore implementation has no EVM bytecode');
+    }
+    hashes.PythCoreImplementation = codeHash(implementationCode);
     const decimals = await evmRpc(manifest.evmNode, 'eth_call', [{ to: manifest.USDt, data: '0x313ce567' }, block]);
     if (!/^0x[0-9a-fA-F]{64}$/.test(decimals) || BigInt(decimals) !== 6n) throw new Error('USDt must have 6 decimals');
     const root = `${manifest.network}/chains/main/blocks/${pair.commonBlock.michelsonHash}`;
@@ -267,14 +285,18 @@ async function inspect(manifest) {
     });
     if (typeof viaNac.data?.bytes !== 'string' ||
         viaNac.data.bytes.toLowerCase() !== decimals.slice(2).toLowerCase()) throw new Error('NAC token read differs from EVM at the common block');
-    return { rpcPair: pair, externalCodeHashes: hashes, decimals: 6, nacTokenRead: 'MATCHED', approval: 'INSPECTION_ONLY' };
+    return { rpcPair: pair, externalCodeHashes: hashes, externalImplementations: { PythCore: implementation },
+        decimals: 6, nacTokenRead: 'MATCHED', approval: 'INSPECTION_ONLY' };
 }
 
 async function preflight(manifest) {
     requireReady(manifest);
     const report = await inspect(manifest);
-    for (const name of ['USDt', 'PythCore']) {
+    for (const name of ['USDt', 'PythCore', 'PythCoreImplementation']) {
         if (report.externalCodeHashes[name] !== manifest.ProtocolParameters.externalCodeHashes[name]) throw new Error(`${name} bytecode differs from its reviewed hash`);
+    }
+    if (report.externalImplementations.PythCore !== manifest.ProtocolParameters.externalImplementations.PythCore) {
+        throw new Error('PythCore proxy implementation differs from the reviewed implementation');
     }
     return report;
 }
@@ -351,6 +373,9 @@ async function configurationStages(manifest, services = {}) {
         const mapPath = ['markets', { key: cToken }];
         add(`list-${symbol}`, 'Governance', 'supportMarket', { comptroller: manifest.Comptroller, market: { cToken, name: symbol, priceExp: '1000000000000' } },
             comptroller([equal([...mapPath, 'isListed'], true), equal([...mapPath, 'name'], symbol), equal([...mapPath, 'priceExp'], '1000000000000')]));
+        add(`seize-${symbol}`, 'Governance', 'setSeizeEligibility', {
+            comptroller: manifest.Comptroller, tokenState: { cToken, state: symbol === 'XTZ' },
+        }, comptroller([equal(['seizeEligible', { key: cToken }], symbol === 'XTZ')]));
         add(`collateral-${symbol}`, 'Governance', 'setCollateralFactor', {
             comptroller: manifest.Comptroller, collateralFactor: { cToken, newCollateralFactor: market.collateralFactorMantissa },
         }, comptroller([equal([...mapPath, 'collateralFactor'], market.collateralFactorMantissa)]));
@@ -411,11 +436,15 @@ async function configure(manifest, runDir, writeJson, overrides = {}) {
     requireWrite(manifest);
     if (TARGETS.some((target) => !manifest[target])) throw new Error('Deploy all protocol contracts before configuration');
     assertNoPendingConfiguration(runDir, manifest);
+    const deployment = read(path.join(runDir, 'deployment-state.json'));
+    const { artifactFiles, configurationApprovalDigest } = require('./etherlink_core.js');
+    if (manifest.networkProfile === 'etherlink-mainnet' &&
+        process.env.L2_MAINNET_ARTIFACT_CONFIRM !== configurationApprovalDigest(manifest, runDir, deployment)) {
+        throw new Error('Mainnet configuration requires L2_MAINNET_ARTIFACT_CONFIRM equal to configurationApprovalDigest');
+    }
     const preflightReport = await services.preflight(manifest);
     writeJson(path.join(runDir, 'rpc-preflight.json'), preflightReport);
-    const deployment = read(path.join(runDir, 'deployment-state.json'));
     if (Object.keys(deployment).some((target) => !TARGETS.includes(target))) throw new Error('Unexpected deployment journal stage');
-    const { artifactFiles } = require('./etherlink_core.js');
     const reader = services.createToolkit(manifest.network);
     for (const target of TARGETS) {
         if (deployment[target]?.status !== 'deployed' || deployment[target].address !== manifest[target]) throw new Error(`${target} deployment journal mismatch`);
@@ -497,6 +526,8 @@ async function exportChecks(manifest, runDir, overrides = {}) {
             const expected = contract.schema.Execute(files.storage);
             expected.marketNameToAddress.set('XTZ-USD', manifest.CXTZ);
             expected.marketNameToAddress.set('USDT-USD', manifest.CERC20);
+            expected.seizeEligible.set(manifest.CXTZ, true);
+            expected.seizeEligible.set(manifest.CERC20, false);
             const storage = contract.schema.Encode(expected);
             const storageFile = path.join(runDir, 'expected-comptroller.json');
             writeExpected(storageFile, storage);
@@ -531,6 +562,10 @@ async function exportChecks(manifest, runDir, overrides = {}) {
     for (const target of ['USDt', 'PythCore']) {
         checks.contracts[target] = { kind: 'evm', codeSha256: manifest.ProtocolParameters.externalCodeHashes[target] };
     }
+    const implementation = manifest.ProtocolParameters.externalImplementations.PythCore;
+    checks.contracts.PythCore.slots = [{ slot: IMPLEMENTATION_SLOT, assertions: [equal([{ word: 0 }], BigInt(implementation).toString())] }];
+    checks.contracts.PythCoreImplementation = { kind: 'evm', address: implementation,
+        codeSha256: manifest.ProtocolParameters.externalCodeHashes.PythCoreImplementation };
     checks.contracts.USDt.calls = [{ data: '0x313ce567', assertions: [equal([{ word: 0 }], '6')] }];
     const file = path.join(runDir, 'postdeploy-checks.json');
     writeExpected(file, checks);
@@ -577,7 +612,10 @@ async function recoverConfiguration(manifest, runDir, options, writeJson, overri
     const file = path.join(runDir, 'configuration-state.json');
     const state = read(file);
     const stage = state.stages[options.stage];
-    const hash = stage?.operationHash ?? options['operation-hash'];
+    const hash = stage?.operationHash;
+    if (stage?.status === 'submitting' && !hash) {
+        throw new Error('Configuration attempt has no recorded operation hash; the stage remains blocked');
+    }
     if (!stage || !['submitting', 'injected'].includes(stage.status) || state.intent !== configurationDigest(manifest) ||
         validateOperation(hash ?? '') !== ValidationResult.VALID || !/^[0-9]+$/.test(options.block ?? '') ||
         (stage.operationHash && options['operation-hash'] && stage.operationHash !== options['operation-hash']) ||

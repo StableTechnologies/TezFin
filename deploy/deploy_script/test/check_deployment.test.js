@@ -262,9 +262,22 @@ test('complete L2 deployments pass with Michelson FA2 USDt and EVM only for Pyth
         assert.ok(f.reads.some((item) => item.method === 'big-map'));
         assert.ok(f.reads.some((item) => item.address === ADDRESSES.USDt && item.method === 'getScript'));
         assert.ok(f.calls.filter((item) => item.body?.method === 'eth_call').every((item) => item.body.params[0].to === ADDRESSES.PythCore));
+        const implicitView = f.calls.find((item) => item.url.includes('run_script_view')).body;
+        assert.equal(implicitView.payer, implicitView.source);
         assert.deepEqual([f.manifestPath, f.checksPath, f.journalPath].map((file) => sha256(fs.readFileSync(file))), before);
         assert.equal(fs.existsSync(path.join(f.directory, 'pipeline.lock')), false);
     }
+});
+
+test('a contract view caller is sent as source only, never as the implicit-only payer', async (t) => {
+    const f = fixture(t, 'etherlink-shadownet');
+    f.plan.contracts.TezFinOracle.views[0].source = { $ref: 'Comptroller' };
+    f.save();
+    const report = await f.run();
+    assert.equal(report.status, 'PASS', JSON.stringify(report.checks));
+    const view = f.calls.find((item) => item.url.includes('run_script_view')).body;
+    assert.equal(view.source, f.manifest.Comptroller);
+    assert.equal(Object.hasOwn(view, 'payer'), false);
 });
 
 test('inventory rejects missing expected contracts, uncovered manifest dependencies, unsupported checks and changed artifacts before RPC', async (t) => {

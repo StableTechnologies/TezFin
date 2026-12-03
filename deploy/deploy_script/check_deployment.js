@@ -246,7 +246,9 @@ async function verifyMichelson(tezos, manifest, name, spec, snapshot) {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
                 contract: spec.address, view: view.name, input: resolve(view.input, manifest),
-                chain_id: snapshot.chainId, source, payer: source, gas: '1040000', unparsing_mode: 'Readable',
+                chain_id: snapshot.chainId, source, gas: '1040000', unparsing_mode: 'Readable',
+                // The node only accepts implicit payers; a contract caller is passed as source alone.
+                ...(validateKeyHash(source) === ValidationResult.VALID ? { payer: source } : {}),
             }),
         });
         if (response.error || response.data === undefined) throw new Error(`View ${view.name} failed: ${JSON.stringify(response)}`);

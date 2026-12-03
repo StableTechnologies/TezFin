@@ -5,7 +5,8 @@ const toolkits: Map<string, TezosToolkit> = new Map();
 const contracts: Map<string, ContractAbstraction<ContractProvider>> = new Map();
 const legacyChainIds: Record<string, string> = {
     mainnet: 'NetXdQprcVkpaWU',
-    shadownet: 'NetXtLrzvQDobza',
+    // Tezos L1 Shadownet; NetXtLrzvQDobza is the separate Etherlink Shadownet Michelson runtime.
+    shadownet: 'NetXsqzbfFenSTS',
 };
 const etherlinkChainIds = new Set(['NetXohUVN5QWR4f', 'NetXtLrzvQDobza']);
 

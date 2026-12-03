@@ -24,7 +24,8 @@ function manifest(profile = 'etherlink-shadownet', deployed = false) {
         market.borrowCap = symbol === 'XTZ' ? '0' : '500000000';
         market.priceBounds = { minPrice: '1', maxPrice: '1000000000000', maxChangeBps: '2000' };
     }
-    p.externalCodeHashes = { PythCore: 'a'.repeat(64), USDt: 'b'.repeat(64) };
+    p.externalCodeHashes = { PythCore: 'a'.repeat(64), PythCoreImplementation: 'c'.repeat(64), USDt: 'b'.repeat(64) };
+    p.externalImplementations = { PythCore: `0x${'7d'.repeat(20)}` };
     p.writeLimits = { maxFeeMutez: '1000000', maxStorageBytes: '60000' };
     result.CoreRiskParametersApproved = true;
     return deployed ? { ...result, ...ADDRESSES } : result;

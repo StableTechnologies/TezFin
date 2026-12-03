@@ -531,7 +531,8 @@ export namespace TezosLendingPlatform {
     ): TransferParams[] {
         mint.underlying = mint.underlying.toUpperCase() as AssetType;
         let ops: TransferParams[] = [];
-        if (protocolAddresses.underlying[mint.underlying]?.tokenStandard === TokenStandard.ERC20) {
+        const protectedMint = protocolAddresses.underlying[mint.underlying]?.tokenStandard === TokenStandard.ERC20;
+        if (protectedMint) {
             ops.push(ERC20Nac.RegisterAliasOperation(protocolAddresses.fTokens[mint.underlying], pkh));
         }
         // Accrue interest on all markets
@@ -544,7 +545,7 @@ export namespace TezosLendingPlatform {
         const permOp = permissionOperation(mint.underlying, mint.amount, false, protocolAddresses, pkh, spenderAlias);
         if (permOp) ops.push(...permOp);
         // Mint
-        ops.push(FToken.MintOperation(mint, protocolAddresses.fTokens[mint.underlying], pkh));
+        ops.push(FToken.MintOperation(mint, protocolAddresses.fTokens[mint.underlying], pkh, protectedMint));
         // Remove permission
         const removePermOp = permissionOperation(mint.underlying, mint.amount, true, protocolAddresses, pkh, spenderAlias);
         if (removePermOp) ops.push(...removePermOp);
@@ -560,6 +561,10 @@ export namespace TezosLendingPlatform {
     ): TransferParams[] {
         const recoveryMode = Boolean(protocolAddresses.comptrollerDataSource);
         let ops: TransferParams[] = [];
+        // CERC20 can only pay a registered alias; share recipients may never have minted, borrowed or repaid.
+        if (protocolAddresses.underlying[redeem.underlying]?.tokenStandard === TokenStandard.ERC20) {
+            ops.push(ERC20Nac.RegisterAliasOperation(protocolAddresses.fTokens[redeem.underlying], pkh));
+        }
         if (recoveryMode || (isEtherlinkNetwork(protocolAddresses.network) && debtFree)) {
             // In recovery mode accrue only the redeemed market — Guard handles liquidity checks
             ops = ops.concat(FToken.AccrueInterestOpGroup([redeem.underlying as AssetType], protocolAddresses, pkh));

@@ -1,5 +1,5 @@
 import {
-    ERC20Nac, TokenStandard, TezosLendingPlatform, isEtherlinkNetwork
+    ERC20Nac, FToken, TokenStandard, TezosLendingPlatform, isEtherlinkNetwork
 } from 'tezoslendingplatformjs';
 
 import { evaluateTransaction } from './index';
@@ -32,6 +32,13 @@ export const supplyTokenAction = async (tokenDetails, amount, close, setTokenTex
     handleOpenInitialize();
     try {
         const spenderAlias = await getSpenderAlias(tokenDetails.assetType, protocolAddresses);
+        const token = protocolAddresses.underlying[tokenDetails.assetType];
+        if (token.tokenStandard === TokenStandard.ERC20) {
+            const storage = await FToken.GetStorage(
+                protocolAddresses.fTokens[tokenDetails.assetType], token, server, token.tokenStandard
+            );
+            mintPair.minShares = FToken.ProtectedMintMinimum(amount, storage);
+        }
         const mint = TezosLendingPlatform.MintOpGroup(
             mintPair,
             protocolAddresses,

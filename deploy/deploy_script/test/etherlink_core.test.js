@@ -217,7 +217,11 @@ test('recovery requires the actual applied origination, matching code and post-d
     const recovery = { createToolkit: () => toolkit, verifyCore: services(directory).verifyCore };
     const options = { target: 'TezFinOracle', block: '123' };
     block.operations[0][0].contents[0].metadata.operation_result.status = 'failed';
+    await assert.rejects(recoverCore(inputs, directory, options, recovery), /does not match the journaled origination/);
+    block.operations[0][0].contents[0].metadata.operation_result.status = 'skipped';
+    block.operations[0][0].contents.push({ kind: 'reveal', source: SOURCE, metadata: { operation_result: { status: 'applied' } } });
     await assert.rejects(recoverCore(inputs, directory, options, recovery), /one applied origination/);
+    block.operations[0][0].contents.pop();
     assert.equal(fs.existsSync(path.join(directory, 'manifest.json')), false);
     block.operations[0][0].contents[0].metadata.operation_result.status = 'applied';
     await recoverCore(inputs, directory, options, recovery);
@@ -225,6 +229,49 @@ test('recovery requires the actual applied origination, matching code and post-d
     assert.equal(recovered.TezFinOracle, ADDRESSES.TezFinOracle);
     assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).TezFinOracle.status, 'deployed');
     await deployCore(recovered, directory, ['Governance'], services(directory));
+});
+
+test('an included failed origination is retired only for the recorded attempt and then retried', async (t) => {
+    const directory = setup(t);
+    const inputs = manifest();
+    await assert.rejects(deployCore(inputs, directory, ['TezFinOracle'], {
+        ...services(directory),
+        deployMichelsonContract: async (_, code, storage, target, onInjected) => {
+            onInjected(OPERATION);
+            throw new Error('confirmation timeout');
+        },
+    }), /confirmation timeout/);
+    const stateFile = path.join(directory, 'deployment-state.json');
+    const stage = JSON.parse(fs.readFileSync(stateFile, 'utf8')).TezFinOracle;
+    const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+    const contents = [
+        { kind: 'reveal', source: SOURCE, metadata: { operation_result: { status: 'backtracked' } } },
+        { kind: 'origination', source: SOURCE,
+            script: { code: read(stage.artifact.contractPath), storage: read(stage.artifact.storagePath) },
+            metadata: { operation_result: { status: 'failed' } } },
+    ];
+    const block = { operations: [[{ hash: OPERATION, contents }]] };
+    const toolkit = { rpc: { getChainId: async () => 'NetXtLrzvQDobza', getBlock: async () => block } };
+    const recovery = { createToolkit: () => toolkit, verifyCore: services(directory).verifyCore };
+    const other = 'onuBRncWH2cr9koiZ34Cx4tVrnpS2LWd6eGNy4oeNQWy1vHoBr5';
+    block.operations[0][0].hash = other;
+    const unrecorded = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    delete unrecorded.TezFinOracle.operationHash;
+    unrecorded.TezFinOracle.status = 'submitting';
+    fs.writeFileSync(stateFile, JSON.stringify(unrecorded));
+    await assert.rejects(recoverCore(inputs, directory, { target: 'TezFinOracle', block: '9', 'operation-hash': other }, recovery),
+        /recorded for the current attempt/);
+    fs.writeFileSync(stateFile, JSON.stringify({ TezFinOracle: stage }));
+    block.operations[0][0].hash = OPERATION;
+    await recoverCore(inputs, directory, { target: 'TezFinOracle', block: '9' }, recovery);
+    let state = read(stateFile);
+    assert.equal(state.TezFinOracle.status, 'prepared');
+    assert.deepEqual(state.TezFinOracle.failedAttempts, [{ operationHash: OPERATION, block: '9' }]);
+    assert.equal(fs.existsSync(path.join(directory, 'manifest.json')), false);
+    await deployCore(inputs, directory, ['TezFinOracle'], services(directory));
+    state = read(stateFile);
+    assert.equal(state.TezFinOracle.status, 'deployed');
+    assert.deepEqual(state.TezFinOracle.failedAttempts, [{ operationHash: OPERATION, block: '9' }]);
 });
 
 test('artifact tampering, placeholder previews and changed bindings cannot be used for deployment', (t) => {

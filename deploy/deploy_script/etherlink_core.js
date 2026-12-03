@@ -1,11 +1,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { TezosToolkit } = require('@taquito/taquito');
 const { validateKeyHash, validateContractAddress, validateOperation, ValidationResult } = require('@taquito/utils');
 const {
-    config, createTezosClient, deployMichelsonContract, verifyExistingContract, michelineScriptEqual, withDeploymentLock, BeforeBroadcastError,
+    config, createTezosClient, deployMichelsonContract, verifyExistingContract, michelineScriptEqual, micheline_equal,
+    withDeploymentLock, BeforeBroadcastError,
 } = require('./util.js');
 const { getNetworkProfile, checkNetworkExpectation, resolveNetworkConfig, validateRpcUrl } = require('./network_profiles.js');
 const { assertNetwork } = require('./assert_network.js');
@@ -15,6 +17,10 @@ const protocol = require('./etherlink_protocol.js');
 const ROOT = path.resolve(__dirname, '../..');
 const TARGETS = ['TezFinOracle', 'Governance', 'Comptroller'];
 const PLACEHOLDER = 'KT1ENe4jbDE1QVG1euryp23GsAeWuEwJutQX';
+const SMARTPY_VERSION = 'SmartPy Version: 0.16.0';
+const SHA256 = /^[a-f0-9]{64}$/;
+const FAILED_STATUSES = ['failed', 'backtracked', 'skipped'];
+const COMMIT = /^[a-f0-9]{40}$/;
 
 function readJson(file) {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -34,6 +40,63 @@ function writeJson(file, value) {
 
 function hash(file) {
     return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function compilerIdentity(executable) {
+    const root = path.dirname(executable);
+    const files = [];
+    function walk(directory) {
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1)) {
+            const file = path.join(directory, entry.name);
+            if (entry.isDirectory()) walk(file);
+            else if (entry.isFile()) files.push([path.relative(root, file), hash(file)]);
+            else if (entry.isSymbolicLink()) {
+                const link = fs.readlinkSync(file);
+                const relative = path.relative(root, fs.realpathSync(file));
+                if (path.isAbsolute(link) || relative === '..' || relative.startsWith(`..${path.sep}`)) {
+                    throw new Error('Mainnet compiler installation contains a link outside its tree');
+                }
+                files.push([path.relative(root, file), { link }]);
+            } else throw new Error('Unsupported file in the Mainnet compiler installation');
+        }
+    }
+    const version = execFileSync(executable, ['--version'], { encoding: 'utf8' }).trim();
+    if (version !== SMARTPY_VERSION) throw new Error(`Mainnet compilation requires ${SMARTPY_VERSION}`);
+    walk(root);
+    return { version, sha256: approvalHash([path.basename(executable), files]) };
+}
+
+function approvalHash(values) {
+    return crypto.createHash('sha256').update(JSON.stringify(values)).digest('hex');
+}
+
+function artifactApprovalDigest(manifest, artifact) {
+    if (artifact?.preview !== false || !COMMIT.test(artifact.sourceCommit ?? '') ||
+        artifact.compiler?.version !== SMARTPY_VERSION ||
+        ![artifact.compiler.sha256, artifact.manifestSha256, artifact.contractSha256, artifact.storageSha256]
+            .every((value) => SHA256.test(value ?? ''))) {
+        throw new Error('Mainnet requires a non-preview artifact with reviewed source, compiler, code and storage hashes');
+    }
+    return approvalHash(['mainnet-origination-v1', protocol.approvalDigest(manifest), artifact.target,
+        artifact.binding, artifact.sourceCommit, artifact.compiler.version, artifact.compiler.sha256,
+        artifact.manifestSha256, artifact.contractSha256, artifact.storageSha256]);
+}
+
+function verifyApprovedStage(manifest, stage) {
+    const expected = artifactApprovalDigest(manifest, stage.artifact);
+    if (stage.approval !== expected) throw new Error('Mainnet journal does not contain the exact artifact approval');
+    return expected;
+}
+
+function configurationApprovalDigest(manifest, runDir, state) {
+    return approvalHash(['mainnet-configuration-v1', protocol.configurationDigest(manifest), protocol.TARGETS.map((target) => {
+        const stage = state[target];
+        if (!manifest[target] || stage?.status !== 'deployed' || stage.address !== manifest[target]) {
+            throw new Error(`${target} must have an approved deployment before Mainnet configuration`);
+        }
+        artifactFiles(stage.artifact, target, runDir, manifest);
+        return verifyApprovedStage(manifest, stage);
+    })]);
 }
 
 function riskValue(value, field, minimum, maximum) {
@@ -165,7 +228,7 @@ function plan(manifest) {
     };
 }
 
-async function compileTarget(manifest, target, runDir, preview = false) {
+async function compileTarget(manifest, target, runDir, preview = false, reviewedCommit) {
     validateManifest(manifest);
     requireRisk(manifest, [target]);
     const inputs = { ...manifest };
@@ -175,7 +238,7 @@ async function compileTarget(manifest, target, runDir, preview = false) {
     if (dependencies.length) {
         for (const dependency of dependencies) {
             if (!inputs[dependency]) {
-                if (!preview) throw new Error(`Deploy ${dependency} before compiling Comptroller for origination`);
+                if (!preview) throw new Error(`Deploy ${dependency} before compiling ${target} for origination`);
                 inputs[dependency] = PLACEHOLDER;
             }
         }
@@ -184,15 +247,36 @@ async function compileTarget(manifest, target, runDir, preview = false) {
     const inputFile = path.join(directory, 'compile-manifest.json');
     writeJson(inputFile, inputs);
     const output = path.join(directory, 'compiled');
-    const smartpy = process.env.SMARTPY_CLI || path.join(process.env.HOME, 'smartpy-cli/SmartPy.sh');
+    const smartpy = fs.realpathSync(process.env.SMARTPY_CLI || path.join(os.homedir(), 'smartpy-cli/SmartPy.sh'));
     const flags = ['Comptroller', 'CXTZ'].includes(target) ? ['--erase-comments', '--erase-var-annots', '--initial-cast'] : [];
-    execFileSync(smartpy, [
-        'compile', full ? 'deploy/compile_targets/CompileEtherlinkProtocol.py' : 'deploy/compile_targets/CompileEtherlinkCore.py', output,
-        '--protocol', 'kathmandu', ...flags,
-    ], {
-        cwd: ROOT, stdio: 'inherit',
-        env: { ...process.env, TEZFIN_NETWORK_PROFILE: manifest.networkProfile, TEZFIN_CORE_TARGET: target, DEPLOY_MANIFEST: inputFile },
-    });
+    const committed = manifest.networkProfile === 'etherlink-mainnet' && !preview;
+    if (committed && (!reviewedCommit || !COMMIT.test(reviewedCommit) ||
+        execFileSync('git', ['rev-parse', '--verify', `${reviewedCommit}^{commit}`], { cwd: ROOT, encoding: 'utf8' }).trim() !== reviewedCommit)) {
+        throw new Error('Mainnet compilation requires --source-commit with a full reviewed commit SHA');
+    }
+    const compiler = committed ? compilerIdentity(smartpy) : undefined;
+    const source = committed ? fs.mkdtempSync(path.join(directory, 'source-')) : ROOT;
+    try {
+        if (committed) {
+            const archive = path.join(source, 'source.tar');
+            execFileSync('git', ['archive', '--output', archive, reviewedCommit, 'contracts',
+                'deploy/compile_targets', 'deploy/network_profiles.json'], { cwd: ROOT });
+            execFileSync('tar', ['-xf', archive], { cwd: source });
+        }
+        execFileSync(smartpy, [
+            'compile', full ? 'deploy/compile_targets/CompileEtherlinkProtocol.py' : 'deploy/compile_targets/CompileEtherlinkCore.py', output,
+            '--protocol', 'kathmandu', ...flags,
+        ], {
+            cwd: source, stdio: 'inherit',
+            env: { ...(committed ? { PATH: process.env.PATH, HOME: os.homedir() } : process.env),
+                TEZFIN_NETWORK_PROFILE: manifest.networkProfile, TEZFIN_CORE_TARGET: target, DEPLOY_MANIFEST: inputFile },
+        });
+        if (committed && JSON.stringify(compilerIdentity(smartpy)) !== JSON.stringify(compiler)) {
+            throw new Error('Mainnet compiler changed during compilation');
+        }
+    } finally {
+        if (committed) fs.rmSync(source, { recursive: true, force: true });
+    }
     const files = resolveArtifactPaths(path.join(output, target));
     const measurement = await measureOriginationSize(files);
     if (measurement.opSize > DEFAULT_MAX_TOTAL_BYTES) throw new Error(`${target} exceeds the origination size limit`);
@@ -200,7 +284,7 @@ async function compileTarget(manifest, target, runDir, preview = false) {
         target, preview, contractPath: files.contractPath, storagePath: files.storagePath,
         contractSha256: hash(files.contractPath), storageSha256: hash(files.storagePath),
         manifestSha256: hash(inputFile), binding: artifactBinding(inputs, target),
-        sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(),
+        ...(committed ? { sourceCommit: reviewedCommit, compiler } : {}),
         ...measurement,
     };
     writeJson(path.join(directory, 'artifact.json'), artifact);
@@ -213,13 +297,19 @@ function artifactFiles(artifact, target, runDir, manifest) {
     if (JSON.stringify(artifact.binding) !== JSON.stringify(artifactBinding(manifest, target))) {
         throw new Error(`${target} compiled configuration differs from the current manifest`);
     }
-    for (const [field, hashField] of [['contractPath', 'contractSha256'], ['storagePath', 'storageSha256']]) {
-        const relative = path.relative(fs.realpathSync(runDir), fs.realpathSync(artifact[field]));
-        if (relative.startsWith('..') || path.isAbsolute(relative) || hash(artifact[field]) !== artifact[hashField]) {
+    function readArtifact(field, hashField) {
+        const file = fs.realpathSync(artifact[field]);
+        const relative = path.relative(fs.realpathSync(runDir), file);
+        if (relative.startsWith('..') || path.isAbsolute(relative)) {
             throw new Error(`${target} artifact path/hash changed; refusing deployment/resume`);
         }
+        const content = fs.readFileSync(file);
+        if (crypto.createHash('sha256').update(content).digest('hex') !== artifact[hashField]) {
+            throw new Error(`${target} artifact path/hash changed; refusing deployment/resume`);
+        }
+        return JSON.parse(content);
     }
-    return { code: readJson(artifact.contractPath), storage: readJson(artifact.storagePath) };
+    return { code: readArtifact('contractPath', 'contractSha256'), storage: readArtifact('storagePath', 'storageSha256') };
 }
 
 async function verifyCore(tezos, manifest, target, files) {
@@ -251,7 +341,7 @@ function requireTestnetWrite(manifest) {
     }
 }
 
-async function deployCore(manifest, runDir, targets, overrides = {}) {
+async function deployCore(manifest, runDir, targets, overrides = {}, reviewedArtifact) {
     const services = { compileTarget, createTezosClient, deployMichelsonContract, verifyCore, preflight: protocol.preflight, ...overrides };
     requireTestnetWrite(manifest);
     requireRisk(manifest, targets);
@@ -261,6 +351,21 @@ async function deployCore(manifest, runDir, targets, overrides = {}) {
         throw new Error('A previous origination may be submitted; run recover before any new origination');
     }
     const full = manifest.DeploymentScope === 'FULL_PROTOCOL';
+    const mainnet = manifest.networkProfile === 'etherlink-mainnet';
+    let prepared;
+    if (mainnet) {
+        if (targets.length !== 1 || !reviewedArtifact || manifest[targets[0]]) {
+            throw new Error('Mainnet deploy requires one new --target and its reviewed --artifact; it does not compile');
+        }
+        const target = targets[0];
+        const artifact = reviewedArtifact;
+        const files = artifactFiles(artifact, target, runDir, manifest);
+        const approval = artifactApprovalDigest(manifest, artifact);
+        if (process.env.L2_MAINNET_ARTIFACT_CONFIRM !== approval) {
+            throw new Error('Mainnet origination requires L2_MAINNET_ARTIFACT_CONFIRM equal to artifactApprovalDigest');
+        }
+        prepared = { artifact, files, approval };
+    }
     if (full) {
         if (Object.keys(state).some((target) => !protocol.TARGETS.includes(target))) throw new Error('Unexpected non-protocol deployment journal stage');
         if (Object.values(state).some((stage) => !['prepared', 'submitting', 'injected', 'deployed'].includes(stage.status))) throw new Error('Invalid protocol deployment journal status');
@@ -280,15 +385,18 @@ async function deployCore(manifest, runDir, targets, overrides = {}) {
                 throw new Error(`${target} manifest address does not match the deployment journal`);
             }
             const files = artifactFiles(state[target]?.artifact, target, runDir, manifest);
+            if (mainnet) verifyApprovedStage(manifest, state[target]);
             await services.verifyCore(tezos, manifest, target, files);
             console.log(`[INFO] Verified existing ${target}, not originating it again`);
         }
     }
     for (const target of targets) {
         if (manifest[target]) continue;
-        const artifact = await services.compileTarget(manifest, target, runDir);
-        const files = artifactFiles(artifact, target, runDir, manifest);
-        state[target] = { status: 'submitting', artifact };
+        const artifact = prepared?.artifact ?? await services.compileTarget(manifest, target, runDir);
+        const files = prepared?.files ?? artifactFiles(artifact, target, runDir, manifest);
+        const failedAttempts = state[target]?.failedAttempts;
+        state[target] = { status: 'submitting', artifact, ...(prepared ? { approval: prepared.approval } : {}),
+            ...(failedAttempts ? { failedAttempts } : {}) };
         writeJson(stateFile, state);
         let address;
         try {
@@ -323,6 +431,7 @@ async function recoverCore(manifest, runDir, options, overrides = {}) {
     const state = readJson(stateFile);
     const stage = state[target];
     if (!stage || !['submitting', 'injected'].includes(stage.status)) throw new Error('No unresolved origination for that target');
+    if (manifest.networkProfile === 'etherlink-mainnet') verifyApprovedStage(manifest, stage);
     const operationHash = stage.operationHash || options['operation-hash'];
     if (validateOperation(operationHash || '') !== ValidationResult.VALID) {
         throw new Error('Known operation hash required; inspect the node/wallet before recovering an unknown broadcast');
@@ -333,6 +442,26 @@ async function recoverCore(manifest, runDir, options, overrides = {}) {
     const block = await tezos.rpc.getBlock({ block: options.block });
     const operation = block.operations.flat().find((item) => item.hash === operationHash);
     const originations = operation?.contents.filter((content) => content.kind === 'origination') || [];
+    const statuses = operation?.contents.map((content) => content.metadata?.operation_result?.status) ?? [];
+    if (originations.length === 1 && statuses.length && statuses.every((status) => FAILED_STATUSES.includes(status))) {
+        // Only the attempt journaled by this run may be retired; a user-supplied or earlier hash proves nothing about it.
+        if (stage.operationHash !== operationHash || (stage.failedAttempts ?? []).some((item) => item.operationHash === operationHash)) {
+            throw new Error('A failed receipt only retires the operation hash recorded for the current attempt');
+        }
+        const files = artifactFiles(stage.artifact, target, runDir, manifest);
+        if (operation.contents.some((content) => !['reveal', 'origination'].includes(content.kind) ||
+            content.source !== manifest.OriginatorAddress) ||
+            !michelineScriptEqual(originations[0].script.code, files.code) ||
+            !micheline_equal(originations[0].script.storage, files.storage)) {
+            throw new Error('Failed receipt does not match the journaled origination artifact and operator');
+        }
+        const failedAttempts = [...(stage.failedAttempts ?? []), { operationHash, block: options.block }];
+        state[target] = { status: 'prepared', artifact: stage.artifact, ...(stage.approval ? { approval: stage.approval } : {}),
+            failedAttempts };
+        writeJson(stateFile, state);
+        console.log(`[INFO] ${target} origination failed on-chain without effect; it can be retried`);
+        return;
+    }
     if (originations.length !== 1 || originations[0].source !== manifest.OriginatorAddress ||
         originations[0].metadata?.operation_result?.status !== 'applied' ||
         originations[0].metadata.operation_result.originated_contracts?.length !== 1) {
@@ -340,6 +469,11 @@ async function recoverCore(manifest, runDir, options, overrides = {}) {
     }
     const files = artifactFiles(stage.artifact, target, runDir, manifest);
     if (!michelineScriptEqual(originations[0].script.code, files.code)) throw new Error('Recovered operation code differs from compiled target');
+    if (manifest.networkProfile === 'etherlink-mainnet' &&
+        (originations[0].balance !== '0' || originations[0].delegate !== undefined ||
+        !micheline_equal(originations[0].script.storage, files.storage))) {
+        throw new Error('Recovered Mainnet origination differs from the approved initial storage, balance or delegate');
+    }
     const recovered = { ...manifest, [target]: originations[0].metadata.operation_result.originated_contracts[0] };
     await services.verifyCore(tezos, recovered, target, files);
     writeJson(path.join(runDir, 'manifest.json'), recovered);
@@ -350,7 +484,7 @@ async function recoverCore(manifest, runDir, options, overrides = {}) {
 
 function parseArgs(argv) {
     const [command, ...args] = argv;
-    const allowed = new Set(['run-dir', 'profile', 'source', 'target', 'close-factor-mantissa', 'liquidation-incentive-mantissa', 'operation-hash', 'block', 'scope', 'parameters', 'stage']);
+    const allowed = new Set(['run-dir', 'profile', 'source', 'target', 'close-factor-mantissa', 'liquidation-incentive-mantissa', 'operation-hash', 'block', 'scope', 'parameters', 'stage', 'source-commit', 'artifact']);
     const options = {};
     for (let i = 0; i < args.length; i += 2) {
         const key = args[i].replace(/^--/, '');
@@ -380,6 +514,11 @@ async function main(argv = process.argv.slice(2)) {
     }
     const manifest = readJson(manifestFile);
     validateManifest(manifest);
+    const mainnet = manifest.DeploymentScope === 'FULL_PROTOCOL' && manifest.networkProfile === 'etherlink-mainnet';
+    if (options['source-commit'] && (!mainnet || command !== 'compile') ||
+        options.artifact && (!mainnet || command !== 'deploy')) {
+        throw new Error('--source-commit and --artifact are only used by Mainnet compile and deploy, respectively');
+    }
     if (options.profile && options.profile !== manifest.networkProfile) throw new Error('Requested profile differs from the run manifest');
     if (options.source && options.source !== manifest.OriginatorAddress) throw new Error('Requested source differs from the run manifest');
     if (options.parameters) throw new Error('--parameters is only accepted by prepare');
@@ -387,7 +526,12 @@ async function main(argv = process.argv.slice(2)) {
         throw new Error('Requested scope differs from the run manifest');
     }
     if (command === 'plan') {
-        console.log(JSON.stringify(plan(manifest), null, 2));
+        const deploymentPlan = plan(manifest);
+        if (mainnet && protocol.TARGETS.every((target) => manifest[target])) {
+            deploymentPlan.configurationApprovalDigest = configurationApprovalDigest(
+                manifest, runDir, readJson(path.join(runDir, 'deployment-state.json')));
+        }
+        console.log(JSON.stringify(deploymentPlan, null, 2));
         return;
     }
     if (['inspect', 'configure', 'recover-config', 'export-checks'].includes(command) && manifest.DeploymentScope !== 'FULL_PROTOCOL') {
@@ -397,14 +541,23 @@ async function main(argv = process.argv.slice(2)) {
         if (command === 'compile') {
             const targets = selectedTargets(options.target, manifest);
             requireRisk(manifest, targets);
-            for (const target of targets) await compileTarget(manifest, target, runDir, true);
+            if (mainnet && options['source-commit']) {
+                if (targets.length !== 1) throw new Error('Mainnet artifact compilation requires exactly one --target');
+                protocol.requireReady(manifest);
+                const artifact = await compileTarget(manifest, targets[0], runDir, false, options['source-commit']);
+                console.log(JSON.stringify({ artifact: path.join(path.dirname(path.dirname(artifact.contractPath)), '..', 'artifact.json'),
+                    artifactApprovalDigest: artifactApprovalDigest(manifest, artifact) }, null, 2));
+            } else {
+                for (const target of targets) await compileTarget(manifest, target, runDir, true);
+            }
         } else if (command === 'deploy') {
             requireTestnetWrite(manifest);
             if (manifest.DeploymentScope === 'CORE_ONLY') {
                 const rpcReport = await assertNetwork(manifest.networkProfile);
                 writeJson(path.join(runDir, 'rpc-preflight.json'), rpcReport);
             }
-            await deployCore(manifest, runDir, selectedTargets(options.target, manifest));
+            const artifact = options.artifact ? readJson(path.resolve(options.artifact)) : undefined;
+            await deployCore(manifest, runDir, selectedTargets(options.target, manifest), {}, artifact);
         } else if (command === 'recover') {
             await recoverCore(manifest, runDir, options);
         } else if (command === 'inspect') {
@@ -423,7 +576,7 @@ async function main(argv = process.argv.slice(2)) {
 
 module.exports = {
     createManifest, validateManifest, plan, compileTarget, artifactFiles, artifactBinding,
-    deployCore, recoverCore, requireTestnetWrite, main,
+    artifactApprovalDigest, configurationApprovalDigest, deployCore, recoverCore, requireTestnetWrite, main,
 };
 
 if (require.main === module) {

@@ -59,12 +59,22 @@ describe('explicit RPC and contract bindings', () => {
         const client = getToolkit(rpc);
         for (const [network, chainId] of [
             [Network.Mainnet, 'NetXdQprcVkpaWU'],
-            [Network.Shadownet, 'NetXtLrzvQDobza'],
+            [Network.Shadownet, 'NetXsqzbfFenSTS'],
             [Network.Previewnet, 'NetX-preview-test'],
         ]) {
             client.rpc.getChainId = async () => chainId;
             await assertProtocolNetwork({ network }, rpc);
         }
+    });
+
+    it('keeps Tezos L1 Shadownet and Etherlink Shadownet registries apart in both directions', async () => {
+        const rpc = 'https://shadownet-split.example';
+        const client = getToolkit(rpc);
+        client.rpc.getChainId = async () => 'NetXtLrzvQDobza';
+        await rejects(assertProtocolNetwork({ network: Network.Shadownet }, rpc), /registry network mismatch/);
+        client.rpc.getChainId = async () => 'NetXsqzbfFenSTS';
+        await rejects(assertProtocolNetwork({ network: 'etherlink-shadownet', chainId: 'NetXtLrzvQDobza' }, rpc),
+            /registry network mismatch/);
     });
 });
 

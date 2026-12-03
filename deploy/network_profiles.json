@@ -10,7 +10,7 @@
   },
   "shadownet": {
     "manifestFile": "deploy.shadownet.json",
-    "chainId": "NetXtLrzvQDobza",
+    "chainId": "NetXsqzbfFenSTS",
     "isMainnet": false
   },
   "etherlink-mainnet": {

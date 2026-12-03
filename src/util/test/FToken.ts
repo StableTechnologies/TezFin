@@ -507,6 +507,18 @@ function getExchangeRate(args: ExchangeRateArgs): BigNumber {
     return FToken.getExchangeRate(_storage);
 }
 
+describe('protected USDt mint quote', () => {
+    it('rounds the minimum up so share rounding cannot exceed 10 bps', () => {
+        const storage = getStorage({
+            totalSupply: 100, currentCash: 190, totalBorrows: 15, totalReserves: 5,
+            initialExchangeRateMantissa: '1000000000000000000', expScale: '1000000000000000000',
+        });
+        expect(FToken.ProtectedMintMinimum('2001', storage)).to.equal('1000');
+        expect(FToken.ProtectedMintMinimum('1', storage)).to.equal('1');
+        expect(() => FToken.ProtectedMintMinimum('1.5', storage)).to.throw(/exact base-unit amount/);
+    });
+});
+
 describe('getExchangeRate(storage)', () => {
     const tests: ExchangeRateTest[] = [
         {

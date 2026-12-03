@@ -56,7 +56,7 @@ test('read-only oracle verifiers reject wrong RPC and manifest chains before any
     });
     for (const [profile, expected, other, verify] of [
         ['mainnet', 'NetXdQprcVkpaWU', 'NetXohUVN5QWR4f', verifyMainnetOracle],
-        ['shadownet', 'NetXtLrzvQDobza', 'NetXdQprcVkpaWU', verifyShadownetPythOracle],
+        ['shadownet', 'NetXsqzbfFenSTS', 'NetXtLrzvQDobza', verifyShadownetPythOracle],
         ['etherlink-shadownet', 'NetXtLrzvQDobza', 'NetXohUVN5QWR4f', verifyShadownetPythOracle],
     ]) {
         config.networkProfile = profile;
@@ -325,7 +325,7 @@ test('isActuallyMainnet: true for a mislabeled profile connected to an actual ma
 });
 
 test('isActuallyMainnet: false when neither the profile nor the connected chain id is mainnet', () => {
-    assert.equal(isActuallyMainnet('shadownet', 'NetXtLrzvQDobza'), false);
+    assert.equal(isActuallyMainnet('shadownet', 'NetXsqzbfFenSTS'), false);
 });
 
 test('resolveApprovedConfidenceLimits: returns limits when approved, regardless of mainnet', () => {

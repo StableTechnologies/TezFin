@@ -5,7 +5,7 @@ CToken = sp.io.import_script_from_url("file:contracts/CToken.py")
 ABI = sp.io.import_script_from_url("file:contracts/utils/EvmABI.py")
 
 TPendingTransfer = sp.TRecord(
-    party=sp.TBytes, expectedPartyBalance=sp.TNat,
+    party=sp.TBytes, expectedPartyBalance=sp.TNat, expectedMarketBalance=sp.TNat,
     amount=sp.TNat, incoming=sp.TBool, received=sp.TBool)
 TRUE_WORD = sp.bytes("0x" + (1).to_bytes(32, "big").hex())
 
@@ -74,7 +74,21 @@ class CERC20(CToken.CToken):
 
     def updateCash(self):
         self.verifyIdle()
-        self.data.currentCash = self.underlyingBalance(self.aliasOf(sp.self_address))
+        sp.verify(self.underlyingBalance(self.aliasOf(sp.self_address)) >= self.data.currentCash,
+                  "ERC20_CASH_DEFICIT")
+
+    @sp.entry_point
+    def mint(self, params):
+        sp.set_type(params, sp.TRecord(amount=sp.TNat, minShares=sp.TNat).layout(("amount", "minShares")))
+        self.verifyNotInternal()
+        sp.verify(params.minShares > 0, "ERC20_MIN_SHARES_REQUIRED")
+        self.verifyMintAllowed(sp.sender, params.amount)
+        self.verifyAccruedInterestRelevance()
+        mintTokens = self.getMintTokens(params.amount)
+        sp.verify(mintTokens >= params.minShares, "ERC20_MIN_SHARES_NOT_MET")
+        self.doTransferIn(sp.sender, params.amount)
+        self.data.totalSupply += mintTokens
+        self.data.ledger[sp.sender].balance += mintTokens
 
     def queueErc20Transfer(self, party, amount, incoming):
         self.verifyIdle()
@@ -86,7 +100,7 @@ class CERC20(CToken.CToken):
         else:
             self.data.currentCash = sp.as_nat(self.data.currentCash - amount, "ERC20_INSUFFICIENT_CASH")
         self.data.pendingTransfer = sp.some(sp.record(
-            party=partyAlias, expectedPartyBalance=sp.nat(0),
+            party=partyAlias, expectedPartyBalance=sp.nat(0), expectedMarketBalance=sp.nat(0),
             amount=amount, incoming=incoming, received=False))
         executor = sp.contract(sp.TUnit, sp.self_address, "executeErc20Transfer").open_some()
         sp.transfer(sp.unit, sp.mutez(0), executor)
@@ -100,6 +114,7 @@ class CERC20(CToken.CToken):
         cashBefore = sp.compute(self.underlyingBalance(marketAlias))
         partyBefore = sp.compute(self.underlyingBalance(pending.party))
         expectedBefore = sp.local("expectedCashBefore", self.data.currentCash + pending.amount)
+        pending.expectedMarketBalance = cashBefore + pending.amount
         pending.expectedPartyBalance = partyBefore + pending.amount
         signature = sp.local("erc20Signature", sp.string("transfer(address,uint256)"))
         with sp.if_(pending.incoming):
@@ -107,7 +122,9 @@ class CERC20(CToken.CToken):
             pending.expectedPartyBalance = sp.as_nat(
                 partyBefore - pending.amount, "ERC20_INSUFFICIENT_BALANCE")
             signature.value = "transferFrom(address,address,uint256)"
-        sp.verify(cashBefore == expectedBefore.value, "ERC20_CASH_CHANGED_ACCRUE_FIRST")
+        with sp.else_():
+            pending.expectedMarketBalance = sp.as_nat(cashBefore - pending.amount, "ERC20_CASH_DEFICIT")
+        sp.verify(cashBefore >= expectedBefore.value, "ERC20_CASH_DEFICIT")
         arguments = sp.view("transferArguments", self.data.nacHelper,
                             sp.record(owner=pending.party,
                                       recipient=sp.eif(pending.incoming, marketAlias, pending.party),
@@ -151,7 +168,7 @@ class CERC20(CToken.CToken):
         sp.verify(pending.received, "ERC20_MISSING_CALLBACK")
         cash = sp.compute(self.underlyingBalance(self.aliasOf(sp.self_address)))
         party = sp.compute(self.underlyingBalance(pending.party))
-        sp.verify((cash == self.data.currentCash) &
+        sp.verify((cash == pending.expectedMarketBalance) &
                   (party == pending.expectedPartyBalance), "ERC20_INEXACT_TRANSFER")
         self.data.pendingTransfer = sp.none
 

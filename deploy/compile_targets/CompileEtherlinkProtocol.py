@@ -25,10 +25,10 @@ if target == "TezFinOracle":
     contract = module.TezFinOracle(admin, admin)
 elif target == "Governance":
     module = sp.io.import_script_from_url("file:contracts/Governance.py")
-    contract = module.Governance(admin)
+    contract = module.EtherlinkGovernance(admin)
 elif target == "Comptroller":
     module = sp.io.import_script_from_url("file:contracts/Comptroller.py")
-    contract = module.Comptroller(
+    contract = module.EtherlinkComptroller(
         administrator_=sp.address(manifest["Governance"]),
         oracleAddress_=sp.address(manifest["TezFinOracle"]),
         closeFactorMantissa_=sp.nat(int(manifest["CoreRiskParameters"]["closeFactorMantissa"])),

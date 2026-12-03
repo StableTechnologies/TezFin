@@ -18,7 +18,8 @@ const read = (file) => JSON.parse(fs.readFileSync(file));
 function setup(t, profile = 'etherlink-shadownet') {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tezfin-full-protocol-'));
     const original = { ...config };
-    const env = [process.env.L2_DEPLOY_CONFIRM, process.env.L2_MAINNET_DEPLOY_CONFIRM];
+    const keys = ['L2_DEPLOY_CONFIRM', 'L2_MAINNET_DEPLOY_CONFIRM', 'L2_MAINNET_ARTIFACT_CONFIRM'];
+    const env = keys.map((key) => process.env[key]);
     Object.assign(config, getNetworkProfile(profile));
     const inputs = manifest(profile);
     process.env.L2_DEPLOY_CONFIRM = profile;
@@ -27,7 +28,7 @@ function setup(t, profile = 'etherlink-shadownet') {
         fs.rmSync(directory, { recursive: true, force: true });
         for (const key of Object.keys(config)) delete config[key];
         Object.assign(config, original);
-        for (const [index, name] of ['L2_DEPLOY_CONFIRM', 'L2_MAINNET_DEPLOY_CONFIRM'].entries()) {
+        for (const [index, name] of keys.entries()) {
             if (env[index] === undefined) delete process.env[name];
             else process.env[name] = env[index];
         }
@@ -46,7 +47,17 @@ function artifact(directory, inputs, target) {
     return {
         target, preview: false, contractPath, storagePath, binding: structuredClone(core.artifactBinding(inputs, target)),
         contractSha256: hash(contractPath), storageSha256: hash(storagePath),
+        sourceCommit: 'a'.repeat(40), manifestSha256: 'b'.repeat(64),
+        compiler: { version: 'SmartPy Version: 0.16.0', sha256: 'c'.repeat(64) },
     };
+}
+
+async function deployReviewed(inputs, directory, targets, deps) {
+    for (const target of targets) {
+        const selected = artifact(directory, inputs, target);
+        process.env.L2_MAINNET_ARTIFACT_CONFIRM = core.artifactApprovalDigest(inputs, selected);
+        await core.deployCore(inputs, directory, [target], deps, selected);
+    }
 }
 
 function services(directory, inputs, sequence = []) {
@@ -116,19 +127,17 @@ test('full preparation binds network-specific USDt and the same reviewed single-
     }), /agreed policy/);
 });
 
-test('both profiles originate all eight dependency-bound targets, preflight before signer, and resume without new originations', async (t) => {
-    for (const profile of ['etherlink-shadownet', 'etherlink-mainnet']) {
-        const { directory, inputs } = setup(t, profile);
-        const sequence = [];
-        const deps = services(directory, inputs, sequence);
-        await core.deployCore(inputs, directory, protocol.TARGETS, deps);
-        assert.deepEqual(sequence.slice(0, 2), ['preflight', 'signer']);
-        assert.deepEqual(sequence.filter((item) => item.startsWith('originate:')), protocol.TARGETS.map((target) => `originate:${target}`));
-        sequence.length = 0;
-        await core.deployCore(inputs, directory, protocol.TARGETS, deps);
-        assert.ok(sequence.every((item) => !item.startsWith('originate:')));
-        assert.equal(inputs.MarketActivationApproved, false);
-    }
+test('Shadownet originates all eight dependency-bound targets and resumes without new originations', async (t) => {
+    const { directory, inputs } = setup(t);
+    const sequence = [];
+    const deps = services(directory, inputs, sequence);
+    await core.deployCore(inputs, directory, protocol.TARGETS, deps);
+    assert.deepEqual(sequence.slice(0, 2), ['preflight', 'signer']);
+    assert.deepEqual(sequence.filter((item) => item.startsWith('originate:')), protocol.TARGETS.map((target) => `originate:${target}`));
+    sequence.length = 0;
+    await core.deployCore(inputs, directory, protocol.TARGETS, deps);
+    assert.ok(sequence.every((item) => !item.startsWith('originate:')));
+    assert.equal(inputs.MarketActivationApproved, false);
 });
 
 test('Mainnet requires exact reviewed intent, budget and approvals; failed preflight never reads a signer', async (t) => {
@@ -144,12 +153,38 @@ test('Mainnet requires exact reviewed intent, budget and approvals; failed prefl
     inputs.CoreRiskParametersApproved = false;
     await assert.rejects(core.deployCore(inputs, directory, protocol.TARGETS, deps), /Review the complete/);
     inputs.CoreRiskParametersApproved = true;
-    await assert.rejects(core.deployCore(inputs, directory, protocol.TARGETS, {
+    const target = 'TezFinOracle';
+    const selected = artifact(directory, inputs, target);
+    process.env.L2_MAINNET_ARTIFACT_CONFIRM = core.artifactApprovalDigest(inputs, selected);
+    await assert.rejects(core.deployCore(inputs, directory, [target], {
         ...deps, preflight: async () => { throw new Error('bytecode changed'); },
-    }), /bytecode changed/);
+    }, selected), /bytecode changed/);
     assert.deepEqual(sequence, []);
     assert.throws(() => transactionLimits({ suggestedFeeMutez: 100, gasLimit: 100, storageLimit: 2 },
         { maxFeeMutez: '1', maxStorageBytes: '100' }), /exceeds/);
+});
+
+test('Mainnet rejects modified source, compiler or storage before preflight and never recompiles an approved artifact', async (t) => {
+    const { directory, inputs } = setup(t, 'etherlink-mainnet');
+    const target = 'TezFinOracle';
+    const selected = artifact(directory, inputs, target);
+    const sequence = [];
+    const deps = services(directory, inputs, sequence);
+    process.env.L2_MAINNET_ARTIFACT_CONFIRM = core.artifactApprovalDigest(inputs, selected);
+    await assert.rejects(core.deployCore(inputs, directory, [target], deps), /reviewed --artifact/);
+    for (const changed of [
+        { ...selected, sourceCommit: 'd'.repeat(40) },
+        { ...selected, compiler: { ...selected.compiler, sha256: 'e'.repeat(64) } },
+    ]) await assert.rejects(core.deployCore(inputs, directory, [target], deps, changed), /artifactApprovalDigest/);
+    const storage = read(selected.storagePath);
+    write(selected.storagePath, { prim: 'True' });
+    await assert.rejects(core.deployCore(inputs, directory, [target], deps, selected), /artifact path\/hash changed/);
+    const storageSha256 = crypto.createHash('sha256').update(fs.readFileSync(selected.storagePath)).digest('hex');
+    await assert.rejects(core.deployCore(inputs, directory, [target], deps, { ...selected, storageSha256 }), /artifactApprovalDigest/);
+    assert.deepEqual(sequence, []);
+    write(selected.storagePath, storage);
+    await core.deployCore(inputs, directory, [target], deps, selected);
+    assert.deepEqual(sequence, ['preflight', 'signer', `originate:${target}`, `verify:${target}`]);
 });
 
 test('CLI refuses a profile override that contradicts an existing run', async (t) => {
@@ -197,11 +232,20 @@ test('configuration forwards price bounds/max age through the real Comptroller i
         const { directory, inputs } = setup(t, profile);
         const sequence = [];
         const deps = services(directory, inputs, sequence);
-        await core.deployCore(inputs, directory, protocol.TARGETS, deps);
+        if (profile === 'etherlink-mainnet') {
+            await deployReviewed(inputs, directory, protocol.TARGETS, deps);
+            sequence.length = 0;
+            await assert.rejects(protocol.configure(inputs, directory, write, deps), /configurationApprovalDigest/);
+            assert.deepEqual(sequence, []);
+            process.env.L2_MAINNET_ARTIFACT_CONFIRM = core.configurationApprovalDigest(
+                inputs, directory, read(path.join(directory, 'deployment-state.json')));
+        } else await core.deployCore(inputs, directory, protocol.TARGETS, deps);
         const before = fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8');
         const stages = await deps.configurationStages(inputs);
         assert.equal(stages.find((stage) => stage.id === 'oracle-controller-age').args.comptroller, inputs.Comptroller);
         assert.equal(stages.find((stage) => stage.id === 'bounds-USDT').args.bounds.cToken, inputs.CERC20);
+        assert.equal(stages.find((stage) => stage.id === 'seize-XTZ').args.tokenState.state, true);
+        assert.equal(stages.find((stage) => stage.id === 'seize-USDT').args.tokenState.state, false);
         assert.ok(stages.every((stage) => !/Paused|transferFrom|approve|mint|faucet/.test(stage.entrypoint)));
         sequence.length = 0;
         const state = await protocol.configure(inputs, directory, write, deps);
@@ -215,7 +259,7 @@ test('configuration forwards price bounds/max age through the real Comptroller i
     }
 });
 
-test('unknown configuration submission blocks both configuration and new originations until exact read-only recovery', async (t) => {
+test('unknown configuration submission cannot be recovered with a manually supplied hash', async (t) => {
     const { directory, inputs } = setup(t);
     const deps = services(directory, inputs);
     await core.deployCore(inputs, directory, protocol.TARGETS, deps);
@@ -223,7 +267,7 @@ test('unknown configuration submission blocks both configuration and new origina
         ...deps, sendTransaction: async () => { throw new Error('broadcast outcome unknown'); },
     }), /broadcast outcome unknown/);
     const file = path.join(directory, 'configuration-state.json');
-    let state = read(file);
+    const state = read(file);
     assert.equal(state.stages['pyth-core'].status, 'submitting');
     await assert.rejects(core.deployCore(inputs, directory, protocol.TARGETS, deps), /recover-config/);
     await assert.rejects(protocol.configure(inputs, directory, write, deps), /recover-config/);
@@ -240,14 +284,10 @@ test('unknown configuration submission blocks both configuration and new origina
     const recover = () => protocol.recoverConfiguration(inputs, directory, options, write, {
         createToolkit: () => toolkit, verifyStage: deps.verifyStage,
     });
-    transaction.destination = 'KT1-other';
-    await assert.rejects(recover(), /exact applied or failed/);
-    transaction.destination = stage.params.to;
+    await assert.rejects(recover(), /no recorded operation hash/);
     transaction.metadata.operation_result.status = 'applied';
-    await recover();
-    state = read(file);
-    assert.equal(state.stages['pyth-core'].status, 'confirmed');
-    await protocol.configure(inputs, directory, write, deps);
+    await assert.rejects(recover(), /no recorded operation hash/);
+    assert.deepEqual(read(file), state);
 });
 
 test('an included failed configuration transaction is recoverable and the stage is retried, not confirmed', async (t) => {
@@ -292,25 +332,29 @@ test('an included failed configuration transaction is recoverable and the stage 
 test('full originations use the existing recovery path including markets and IRMs', async (t) => {
     const { directory, inputs } = setup(t, 'etherlink-mainnet');
     const deps = services(directory, inputs);
-    await core.deployCore(inputs, directory, protocol.TARGETS.slice(0, -1), deps);
-    await assert.rejects(core.deployCore(inputs, directory, ['CERC20'], {
+    await deployReviewed(inputs, directory, protocol.TARGETS.slice(0, -1), deps);
+    await assert.rejects(deployReviewed(inputs, directory, ['CERC20'], {
         ...deps, deployMichelsonContract: async (_, code, storage, target, onInjected) => {
             onInjected(OPERATION);
             throw new Error('confirmation timeout');
         },
     }), /confirmation timeout/);
     const state = read(path.join(directory, 'deployment-state.json'));
+    const origination = {
+        kind: 'origination', source: SOURCE, balance: '0',
+        script: { code: read(state.CERC20.artifact.contractPath), storage: { prim: 'True' } },
+        metadata: { operation_result: { status: 'applied', originated_contracts: [ADDRESSES.CERC20] } },
+    };
     const toolkit = { rpc: {
         getChainId: async () => inputs.chainId,
-        getBlock: async () => ({ operations: [[{ hash: OPERATION, contents: [{
-            kind: 'origination', source: SOURCE,
-            script: { code: read(state.CERC20.artifact.contractPath) },
-            metadata: { operation_result: { status: 'applied', originated_contracts: [ADDRESSES.CERC20] } },
-        }] }]] }),
+        getBlock: async () => ({ operations: [[{ hash: OPERATION, contents: [origination] }]] }),
     } };
-    await core.recoverCore(inputs, directory, { target: 'CERC20', block: '123' }, {
+    const recover = () => core.recoverCore(inputs, directory, { target: 'CERC20', block: '123' }, {
         createToolkit: () => toolkit, verifyCore: deps.verifyCore,
     });
+    await assert.rejects(recover(), /differs from the approved initial storage/);
+    origination.script.storage = read(state.CERC20.artifact.storagePath);
+    await recover();
     assert.equal(read(path.join(directory, 'manifest.json')).CERC20, ADDRESSES.CERC20);
 });
 
@@ -362,15 +406,17 @@ test('configuration sender verifies the actual inclusion receipt rather than sim
     await assert.rejects(send(), /exact applied/);
 });
 
-test('real preflight pins bytecode and token decimals on either actual chain before writes', async (t) => {
+test('real preflight pins bytecode, the Pyth proxy implementation and token decimals on either actual chain before writes', async (t) => {
     for (const profile of ['etherlink-shadownet', 'etherlink-mainnet']) {
         const { inputs } = setup(t, profile);
         const now = Math.floor(Date.now() / 1000);
         let changed = false;
         let nacMismatch = false;
+        let implementation = '7d'.repeat(20);
         const bytes = '6000';
         const expected = crypto.createHash('sha256').update(Buffer.from(bytes, 'hex')).digest('hex');
-        inputs.ProtocolParameters.externalCodeHashes = { USDt: expected, PythCore: expected };
+        inputs.ProtocolParameters.externalCodeHashes = { USDt: expected, PythCore: expected, PythCoreImplementation: expected };
+        inputs.ProtocolParameters.externalImplementations = { PythCore: `0x${'7d'.repeat(20)}` };
         t.mock.method(global, 'fetch', async (url, options) => {
             const body = options.body ? JSON.parse(options.body) : undefined;
             let value;
@@ -382,8 +428,13 @@ test('real preflight pins bytecode and token decimals on either actual chain bef
             ] } } };
             else if (url.endsWith('/run_script_view')) value = { data: { bytes: `${'0'.repeat(63)}${nacMismatch ? '7' : '6'}` } };
             else {
-                assert.ok(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call'].includes(body.method));
-                value = { result: body.method === 'eth_chainId' ? `0x${inputs.evmChainId.toString(16)}`
+                assert.ok(['eth_chainId', 'eth_getBlockByNumber', 'eth_getCode', 'eth_call', 'eth_getStorageAt'].includes(body.method));
+                if (body.method === 'eth_getStorageAt') {
+                    assert.equal(body.params[0], inputs.PythCore);
+                    assert.equal(body.params[2], '0x64');
+                }
+                value = { result: body.method === 'eth_getStorageAt' ? `0x${'0'.repeat(24)}${implementation}`
+                    : body.method === 'eth_chainId' ? `0x${inputs.evmChainId.toString(16)}`
                     : body.method === 'eth_getBlockByNumber' ? { hash: `0x${'a'.repeat(64)}`, number: '0x64', timestamp: `0x${now.toString(16)}` }
                         : body.method === 'eth_getCode' ? `0x${changed ? '6001' : bytes}` : `0x${'0'.repeat(63)}6` };
             }
@@ -393,6 +444,9 @@ test('real preflight pins bytecode and token decimals on either actual chain bef
         changed = true;
         await assert.rejects(protocol.preflight(inputs), /reviewed hash/);
         changed = false;
+        implementation = 'ad'.repeat(20);
+        await assert.rejects(protocol.preflight(inputs), /proxy implementation differs/);
+        implementation = '7d'.repeat(20);
         nacMismatch = true;
         await assert.rejects(protocol.preflight(inputs), /NAC token read/);
     }

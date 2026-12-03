@@ -46,8 +46,10 @@ function entrypoints(type, result = {}) {
             storageSha256: sha(files.storagePath), binding: core.artifactBinding(manifest, target),
         }};
     }
-    const compiledMarket = await core.compileTarget(manifest,'CERC20',directory);
-    core.artifactFiles(compiledMarket,'CERC20',directory,manifest);
+    if (manifest.networkProfile === 'etherlink-shadownet') {
+        const compiledMarket = await core.compileTarget(manifest,'CERC20',directory);
+        core.artifactFiles(compiledMarket,'CERC20',directory,manifest);
+    }
     const tezos = new TezosToolkit(manifest.network);
     tezos.rpc.getChainId = async () => manifest.chainId;
     tezos.rpc.getContract = async (address) => ({ script: scripts[byAddress[address]] });
@@ -61,6 +63,10 @@ function entrypoints(type, result = {}) {
         abstractions[target] = await tezos.contract.at(manifest[target]);
         decoded[target] = abstractions[target].schema.Execute(scripts[target].storage);
     }
+    const mintType = (target) => entrypoints(scripts[target].code.find((item) => item.prim === 'parameter').args[0]).mint;
+    assert.equal(mintType('CERC20').prim, 'pair');
+    assert.deepEqual(mintType('CERC20').args.map((item) => item.prim), ['nat', 'nat']);
+    assert.equal(mintType('CXTZ').prim, 'nat');
     const aliases = new Map(protocol.TARGETS.concat('OriginatorAddress').map((name) =>
         [manifest[name], crypto.createHash('sha256').update(manifest[name]).digest('hex').slice(0,40)]));
     const resolveAlias = async (_, address) => aliases.get(address);
@@ -82,6 +88,7 @@ function entrypoints(type, result = {}) {
     for (const [symbol, target] of [['XTZ','CXTZ'],['USDT','CERC20']]) {
         const market = p.markets[symbol], address = manifest[target];
         cmp.marketNameToAddress.set(`${symbol}-USD`, address);
+        cmp.seizeEligible.set(address, symbol === 'XTZ');
         cmp.markets.set(address, { isListed: true, name: symbol, priceExp: '1000000000000',
             collateralFactor: market.collateralFactorMantissa, supplyCap: market.supplyCap, borrowCap: market.borrowCap,
             mintPaused: true, borrowPaused: true, redeemPaused: true, liquidatePaused: true,
@@ -100,7 +107,11 @@ function entrypoints(type, result = {}) {
     for (const stage of stages) await protocol.verifyStage(tezos,manifest,stage);
     const file = await protocol.exportChecks(manifest,directory,{createToolkit:()=>tezos,resolveAlias});
     const checks = JSON.parse(fs.readFileSync(file));
-    assert.deepEqual(Object.keys(checks.contracts).sort(),[...protocol.TARGETS,'USDt','PythCore'].sort());
+    assert.deepEqual(Object.keys(checks.contracts).sort(),[...protocol.TARGETS,'USDt','PythCore','PythCoreImplementation'].sort());
+    const implementation = manifest.ProtocolParameters.externalImplementations.PythCore;
+    assert.deepEqual(checks.contracts.PythCore.slots[0].assertions,[{path:[{word:0}],equals:BigInt(implementation).toString()}]);
+    assert.equal(checks.contracts.PythCoreImplementation.address,implementation);
+    assert.equal(checks.contracts.PythCoreImplementation.codeSha256,manifest.ProtocolParameters.externalCodeHashes.PythCoreImplementation);
     for (const target of protocol.TARGETS) {
         const spec = checks.contracts[target];
         if (spec.storage) await assertState(decoded[target],spec.storage,manifest,0);

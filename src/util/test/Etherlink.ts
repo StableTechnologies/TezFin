@@ -77,7 +77,7 @@ describe('Etherlink browser NAC operations', () => {
 
     it('registers the native owner and approves only the market alias around mint, never a FA2 operator or unlimited allowance', () => {
         const ops = TezosLendingPlatform.MintOpGroup(
-            { underlying: AssetType.USDT, amount: 1500000 }, addresses, account, marketAlias,
+            { underlying: AssetType.USDT, amount: 1500000, minShares: '1498500' }, addresses, account, marketAlias,
         );
         expect(ops.map((op) => op.parameter?.entrypoint)).to.deep.equal([
             'registerAlias', 'accrueInterest', 'accrueInterest', 'call_evm', 'call_evm', 'mint', 'call_evm',
@@ -89,10 +89,16 @@ describe('Etherlink browser NAC operations', () => {
         expect(ops[4].to).to.equal(ERC20Nac.gateway);
         expect(ops[5].to).to.equal(addresses.fTokens.USDT);
         expect(ops[5].amount).to.equal(0);
+        expect(ops[5].parameter?.value).to.deep.equal({
+            prim: 'Pair', args: [{ int: '1500000' }, { int: '1498500' }],
+        });
         expect(JSON.stringify(ops[6].parameter)).to.contain(`${marketAlias.slice(2).padStart(64, '0')}${'0'.repeat(64)}`);
         expect(() => TezosLendingPlatform.MintOpGroup(
             { underlying: AssetType.USDT, amount: 1 }, addresses, account,
         )).to.throw('nonzero ERC-20/NAC EVM address');
+        expect(() => TezosLendingPlatform.MintOpGroup(
+            { underlying: AssetType.USDT, amount: 1 }, addresses, account, marketAlias,
+        )).to.throw('positive exact minimum share');
     });
 
     it('preserves uint256 precision and rejects fractional, negative, unsafe and overflowing approvals', () => {
@@ -107,9 +113,14 @@ describe('Etherlink browser NAC operations', () => {
     it('omits the oracle-dependent liquidity update only for explicitly debt-free Etherlink withdrawals', () => {
         const redeem = { underlying: AssetType.USDT, amount: 1, amountInUnderlying: true };
         expect(TezosLendingPlatform.RedeemOpGroup(redeem, [], addresses, account, true)
-            .map((op) => op.parameter?.entrypoint)).to.deep.equal(['accrueInterest', 'redeemUnderlying']);
+            .map((op) => op.parameter?.entrypoint)).to.deep.equal(['registerAlias', 'accrueInterest', 'redeemUnderlying']);
         expect(TezosLendingPlatform.RedeemOpGroup(redeem, [], addresses, account)
-            .map((op) => op.parameter?.entrypoint)).to.deep.equal(['updateAccountLiquidityWithView', 'redeemUnderlying']);
+            .map((op) => op.parameter?.entrypoint)).to.deep.equal(['registerAlias', 'updateAccountLiquidityWithView', 'redeemUnderlying']);
+        const [register] = TezosLendingPlatform.RedeemOpGroup(redeem, [], addresses, account, true);
+        expect(register.to).to.equal(addresses.fTokens.USDT);
+        expect(register.parameter?.value).to.deep.equal({ string: account });
+        expect(TezosLendingPlatform.RedeemOpGroup({ ...redeem, underlying: AssetType.XTZ }, [], addresses, account, true)
+            .map((op) => op.parameter?.entrypoint)).to.deep.equal(['accrueInterest', 'redeemUnderlying']);
     });
 
     it('does not classify a rounded-down nonzero principal as debt-free or swallow a read failure', async () => {

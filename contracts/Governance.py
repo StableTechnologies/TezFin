@@ -423,3 +423,14 @@ class Governance(GOVI.GovernanceInterface, SweepTokens.SweepTokens):
 
     def verifyAdministrator(self):
         sp.verify(sp.sender == self.data.administrator, EC.GOV_NOT_ADMIN)
+
+
+class EtherlinkGovernance(Governance):
+    @sp.entry_point
+    def setSeizeEligibility(self, params):
+        sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
+        self.verifyAdministrator()
+        stateType = sp.TRecord(cToken=sp.TAddress, state=sp.TBool)
+        sp.set_type(params, sp.TRecord(comptroller=sp.TAddress, tokenState=stateType))
+        contract = sp.contract(stateType, params.comptroller, "setSeizeEligibility").open_some()
+        sp.transfer(params.tokenState, sp.mutez(0), contract)
