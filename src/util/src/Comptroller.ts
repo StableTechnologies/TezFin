@@ -1,7 +1,7 @@
 import { TransferParams } from '@taquito/taquito';
-import { getContract } from './toolkit';
+import { assertProtocolNetwork, getContract } from './toolkit';
 import { AssetType } from './enum';
-import { ProtocolAddresses } from './types';
+import { ProtocolAddresses, isEtherlinkNetwork } from './types';
 import bigInt from 'big-integer';
 import log from 'loglevel';
 
@@ -15,7 +15,10 @@ export namespace Comptroller {
         mintPaused: boolean;
         redeemPaused: boolean;
         price: bigInt.BigInteger;
+        priceExp?: bigInt.BigInteger;
+        priceTimestamp?: string;
         updateLevel: number;
+        supplyCap?: bigInt.BigInteger;
     }
 
     export type MarketMap = { [assetType: string]: Market };
@@ -53,10 +56,16 @@ export namespace Comptroller {
                         mintPaused: recoveryMode || marketEntry.mintPaused,
                         redeemPaused: guardMarketEntry.redeemPaused ?? marketEntry.redeemPaused ?? false,
                         price: bigInt(marketEntry.price.toString()),
+                        priceExp: marketEntry.priceExp === undefined ? undefined : bigInt(marketEntry.priceExp.toString()),
+                        priceTimestamp: marketEntry.priceTimestamp === undefined ? undefined : String(marketEntry.priceTimestamp),
                         updateLevel: Number(marketEntry.updateLevel.toString()),
+                        supplyCap: marketEntry.supplyCap === undefined ? undefined : bigInt(marketEntry.supplyCap.toString()),
                     };
+                } else if (isEtherlinkNetwork(protocolAddresses.network)) {
+                    throw new Error(`Configured market ${fTokenAddr} is missing from Comptroller storage`);
                 }
             } catch (e) {
+                if (isEtherlinkNetwork(protocolAddresses.network)) throw e;
                 log.error(`Failed to get Comptroller.Markets for ${fTokenAddr}: ${e}`);
             }
         }));
@@ -64,6 +73,7 @@ export namespace Comptroller {
     }
 
     export async function GetStorage(address: string, protocolAddresses: ProtocolAddresses, server: string): Promise<Storage> {
+        await assertProtocolNetwork(protocolAddresses, server);
         const contract = await getContract(server, address);
         const storage: any = await contract.storage();
         const dataContract = protocolAddresses.comptrollerDataSource
@@ -90,6 +100,7 @@ export namespace Comptroller {
      * Return the list of collateralized markets for address
      */
     export async function GetCollaterals(address: string, _comptroller: Storage, protocolAddresses: ProtocolAddresses, server: string): Promise<AssetType[]> {
+        await assertProtocolNetwork(protocolAddresses, server);
         try {
             const contract = await getContract(
                 server,
@@ -102,6 +113,7 @@ export namespace Comptroller {
             const addresses: string[] = Array.isArray(collateralsSet) ? collateralsSet : [...collateralsSet];
             return addresses.map((addr) => protocolAddresses.fTokensReverse[addr]).filter(Boolean);
         } catch (err) {
+            if (isEtherlinkNetwork(protocolAddresses.network)) throw err;
             log.error(`${address} has no collateralized assets`);
             return [];
         }

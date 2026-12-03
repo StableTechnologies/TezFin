@@ -173,7 +173,7 @@ const SupplyModal = (props) => {
             <InitializeModal open={openInitializeModal} close={handleCloseInitialize} />
             <PendingModal open={openPendingModal} close={handleClosePending} token={tokenDetails.title} tokenText={tokenText} response={response} />
             <SuccessModal open={openSuccessModal} close={handleCloseSuccess} token={tokenDetails.title} tokenText={tokenText} amount={amount} />
-            <ErrorModal open={openErrorModal} close={handleCloseError} token={tokenDetails.title} tokenText={tokenText} error={error} errType={errType} />
+            <ErrorModal open={openErrorModal} close={handleCloseError} token={tokenDetails.title} tokenText={tokenText} error={evaluationError || confirmError || error} errType={errType} />
             <DashboardModal
                 APYText={`${tokenDetails.title} Variable APY Rate`}
                 CurrentStateText="Currently Supplying"

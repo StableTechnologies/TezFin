@@ -42,16 +42,9 @@
  */
 const fs = require('fs');
 const { config, createTezosClient, resolveDeployResultPath, checkChainIdMatch } = require('./util.js');
-const { MAINNET_CHAIN_IDS } = require('./assert_network.js');
+const { isActuallyMainnet } = require('./network_profiles.js');
 
 const REQUIRED_CONFIDENCE_FEEDS = ['BTC_USD', 'XTZ_USD', 'USDT_USD'];
-
-// True if EITHER signal says mainnet, so a mislabeled config.json profile cannot bypass
-// the gate on a chain that is actually mainnet (and vice versa a mainnet-labeled profile
-// connected elsewhere still stays gated).
-function isActuallyMainnet(networkProfile, chainId) {
-    return networkProfile === 'mainnet' || MAINNET_CHAIN_IDS.has(chainId);
-}
 
 function encodeUintWord(value) {
     if (!Number.isSafeInteger(value) || value < 0) {
@@ -150,7 +143,7 @@ async function main() {
     // configurePriceBounds/configureMaxPriceAge are keyed by sp.sender, so they can only be
     // configured for the *signing* account itself (no separate "source" override at the
     // Michelson level) -- this smoke test therefore uses the admin/signer's own address as
-    // the stand-in "comptroller" identity, matching docs' "тестовых market/comptroller".
+    // the stand-in "comptroller" identity.
     const testComptroller = publicKeyHash;
     const testMarket = process.env.TEST_MARKET || publicKeyHash;
     const minPrice = Number(process.env.PRICE_MIN || 1);

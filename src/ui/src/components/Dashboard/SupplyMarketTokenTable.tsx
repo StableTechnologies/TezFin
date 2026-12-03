@@ -22,7 +22,7 @@ import AllMarketModal from '../AllMarketModal';
 import TableSkeleton from '../Skeleton';
 
 import { useStyles } from './style';
-import { isRecoveryMode } from '../Constants';
+import { isRecoveryMode, isDeploymentConfigured } from '../Constants';
 
 const SupplyMarketTokenTable = (props) => {
     const classes = useStyles();
@@ -66,6 +66,9 @@ const SupplyMarketTokenTable = (props) => {
                     </TableRow>
                 </TableHead>
                 <TableBody>
+                    {!isDeploymentConfigured() && (
+                        <TableRow><TableCell colSpan={4}>Market data is not available until L2 contracts are configured.</TableCell></TableRow>
+                    )}
                     {tableData?.map((data) => (
                         <React.Fragment key={data.title}>
                             {(address && data.walletBalance) || (!address && data.marketSize) ? (
@@ -108,7 +111,7 @@ const SupplyMarketTokenTable = (props) => {
                                         </span>{' '}
                                         <br />
                                         <span className={classes.faintFont}>
-                                            {recoveryMode
+                                            {recoveryMode || data.priceAvailable === false
                                                 ? 'Unavailable'
                                                 : <>{'$'}{data.walletBalance > 0
                                                     ? nFormatter(

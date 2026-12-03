@@ -29,6 +29,8 @@ TLiquidateCalculateSeizeTokens = sp.TRecord(
 TLiquidateBorrowAllowed = sp.TRecord(
     cTokenBorrowed=sp.TAddress, cTokenCollateral=sp.TAddress, borrower=sp.TAddress, liquidator=sp.TAddress, repayAmount=sp.TNat)
 
+TPriceReanchor = sp.TRecord(cToken=sp.TAddress, expectedPrice=sp.TNat)
+
 
 class ComptrollerInterface(sp.Contract):
 

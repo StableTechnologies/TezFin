@@ -29,7 +29,7 @@ import { decimalify, formatTokenData, nFormatter, roundValue, truncateNum } from
 
 import { useStyles } from './style';
 import LightTooltip from '../Tooltip/LightTooltip';
-import { isRecoveryMode } from '../Constants';
+import { isRecoveryMode, isDeploymentConfigured } from '../Constants';
 
 const SuppliedTokenTable = (props) => {
     const classes = useStyles();
@@ -118,14 +118,16 @@ const SuppliedTokenTable = (props) => {
                 <TableBody>
                     {suppliedData.length === 0 && (
                         <>
-                            {loading ? (
+                            {loading && isDeploymentConfigured() ? (
                                 <TableSkeleton cell={4} />
                             ) : (
                                 <TableRow>
                                     <TableCell colSpan={4} className={classes.emptyStateText}>
-                                        {address
-                                            ? 'You are not supplying assets at this time.'
-                                            : 'You are not connected to a wallet at this time.'}
+                                        {!isDeploymentConfigured()
+                                            ? 'Supply data is not available until L2 contracts are configured.'
+                                            : address
+                                                ? 'You are not supplying assets at this time.'
+                                                : 'You are not connected to a wallet at this time.'}
                                     </TableCell>
                                 </TableRow>
                             )}
@@ -169,7 +171,7 @@ const SuppliedTokenTable = (props) => {
                                                     ).replace(/\.?0+$/, '')} ${data.title}`}
                                                 </Typography>
                                                 <Typography className={classes.tooltipSecondaryText}>
-                                                    {recoveryMode
+                                                    {recoveryMode || data.priceAvailable === false
                                                         ? 'Unavailable'
                                                         : <>{'$'}{data.balanceUnderlying > 0
                                                             ? nFormatter(
@@ -206,7 +208,7 @@ const SuppliedTokenTable = (props) => {
                                     </LightTooltip>
                                     <br />
                                     <span className={classes.faintFont}>
-                                        {recoveryMode
+                                        {recoveryMode || data.priceAvailable === false
                                             ? 'Unavailable'
                                             : <>{'$'}{data.balanceUnderlying > 0
                                                 ? nFormatter(

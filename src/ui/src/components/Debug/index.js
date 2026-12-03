@@ -65,7 +65,7 @@ const DebugDashboard = () => {
     Object.entries(markets).map((x) => {
         marketData.push({
             title: x[0],
-            usdPrice: new BigNumber(x[1].currentPrice.toString()).div(new BigNumber(10).pow(new BigNumber(6))).toFixed(4),
+            usdPrice: x[1].currentPrice === null ? null : new BigNumber(x[1].currentPrice.toString()).div(new BigNumber(10).pow(new BigNumber(6))).toFixed(4),
             totalSupply: new BigNumber(x[1].supply.totalAmount).toNumber(),
             totalBorrowed: new BigNumber(x[1].borrow.totalAmount).toNumber(),
             supplyRate: new BigNumber(x[1].supply.rate).toNumber(),

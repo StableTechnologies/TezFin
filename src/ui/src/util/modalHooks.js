@@ -34,6 +34,13 @@ export const useSupplyErrorText = (tokenValue, limit, tokenDetails) => {
         if (!tokenDetails.isListed || tokenDetails.mintPaused) {
             setErrorText('Supplying is temporarily disabled for this market.');
             setDisabled(true);
+        } else if (bn(tokenValue).decimalPlaces() > decimals[tokenDetails.title]) {
+            setErrorText(`Use at most ${decimals[tokenDetails.title]} decimal places.`);
+            setDisabled(true);
+        } else if (tokenDetails.supplyCap !== undefined
+            && bn(tokenValue).shiftedBy(decimals[tokenDetails.title]).plus(bn(tokenDetails.suppliedUnderlying)).gt(bn(tokenDetails.supplyCap))) {
+            setErrorText('The amount exceeds the remaining market supply cap.');
+            setDisabled(true);
         } else if (bn(tokenValue).gt(bn(limit))) {
             setText('Insufficient Funds');
             setErrorText('');
@@ -47,7 +54,7 @@ export const useSupplyErrorText = (tokenValue, limit, tokenDetails) => {
             setText('Supply');
             setDisabled(false);
         };
-    }, [tokenValue, limit, tokenDetails.isListed, tokenDetails.mintPaused]);
+    }, [tokenValue, limit, tokenDetails]);
 
     return { text, errorText, disabled };
 };
@@ -64,27 +71,26 @@ export const useBorrowErrorText = (tokenValue, borrowLimit, tokenDetails) => {
     const [errorText, setErrorText] = useState('');
     const [disabled, setDisabled] = useState(false);
 
-    const limit = Number(bn(borrowLimit)
+    const limit = tokenDetails.valuationAvailable === false ? 0 : Number(bn(borrowLimit)
         .dividedBy(bn(tokenDetails.usdPrice))
         .toFixed(decimals[tokenDetails.title]));
 
     const { allMarkets } = useSelector((state) => state.market);
 
-    let marketSize;
-    let totalBorrowed;
-    // eslint-disable-next-line array-callback-return
-    allMarkets.map((x) => {
-        if (x.assetType === tokenDetails.assetType) {
-            marketSize = decimalify(x.marketSize.toString(), decimals[x.title], decimals[x.title]);
-            totalBorrowed = decimalify(x.totalBorrowed.toString(), decimals[x.title], decimals[x.title]);
-        }
-    });
-    const availableBorrowAmount = bn(marketSize).minus(bn(totalBorrowed)).toNumber();
+    // Same underlying cash the table shows and CToken checks (CT_INSUFFICIENT_CASH); fToken supply minus debt mixes units.
+    const market = allMarkets.find((x) => x.assetType === tokenDetails.assetType);
+    const availableBorrowAmount = market
+        ? bn(market.available).shiftedBy(-decimals[market.title]).toNumber()
+        : 0;
 
     useEffect(() => {
         if (!tokenDetails.isListed || tokenDetails.borrowPaused) {
             setText('Borrow');
             setErrorText('Borrowing is temporarily disabled for this market.');
+            setDisabled(true);
+        } else if (tokenDetails.valuationAvailable === false) {
+            setText('Borrow');
+            setErrorText('Borrowing requires fresh prices for all configured markets.');
             setDisabled(true);
         } else if ((Number(tokenValue) > 0) && (Number(tokenValue) > availableBorrowAmount)) {
             setErrorText('You cannot borrow more than the amount available on the market.');
@@ -107,7 +113,8 @@ export const useBorrowErrorText = (tokenValue, borrowLimit, tokenDetails) => {
         limit,
         availableBorrowAmount,
         tokenDetails.isListed,
-        tokenDetails.borrowPaused]);
+        tokenDetails.borrowPaused,
+        tokenDetails.valuationAvailable]);
 
     return { text, errorText, disabled };
 };
@@ -149,7 +156,10 @@ export const useWithdrawErrorText = (tokenValue, limit, tokenDetails) => {
         if (!tokenDetails.isListed || tokenDetails.redeemPaused) {
             setDisabled(true);
             setErrorText('Withdrawals are temporarily disabled for this market.');
-        } else if (new BigNumber(tokenValue).gt(new BigNumber(limit))) {
+        } else if (tokenDetails.valuationAvailable === false && tokenDetails.accountHasDebt !== false) {
+            setDisabled(true);
+            setErrorText('Prices are unavailable. Only accounts with verified zero debt can withdraw without a liquidity update.');
+        } else if (bn(tokenValue).gt(bn(limit))) {
             setDisabled(true);
             setErrorText('You cannot withdraw an amount greater than the amount you supply.');
         } else if ((borrowing > pendingSupplyingUsdLimit) || (tokenDetails.collateral && borrowing > pendingCollateralizedUsdLimit)) {
@@ -171,7 +181,9 @@ export const useWithdrawErrorText = (tokenValue, limit, tokenDetails) => {
         pendingCollateralizedUsdLimit,
         tokenDetails.collateral,
         tokenDetails.isListed,
-        tokenDetails.redeemPaused
+        tokenDetails.redeemPaused,
+        tokenDetails.valuationAvailable,
+        tokenDetails.accountHasDebt
     ]);
 
     return { text, errorText, disabled };

@@ -43,7 +43,8 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
-const { resolveDeployResultPath } = require('./util.js');
+const { resolveDeployResultPath, config } = require('./util.js');
+const { getNetworkProfile, validateRpcUrl } = require('./network_profiles.js');
 
 const FEEDS = ['BTC_USD', 'XTZ_USD', 'USDT_USD'];
 const DEFAULT_HERMES_BASE_URL = 'https://hermes.pyth.network';
@@ -126,29 +127,54 @@ function decodeSigned256(word) {
     return value >= (1n << 255n) ? value - (1n << 256n) : value;
 }
 
-async function fetchOnchainPrice(feedId) {
-    const rpc = process.env.PYTH_EVM_RPC || DEFAULT_EVM_RPC;
-    const pythCore = process.env.PYTH_CORE_ADDRESS || loadManifestPythCore();
-    const response = await fetch(rpc, {
+function resolveOnchainRpc(configuration = config, env = process.env) {
+    if (!configuration.networkProfile?.startsWith('etherlink-')) {
+        return env.PYTH_EVM_RPC || DEFAULT_EVM_RPC;
+    }
+    const profile = getNetworkProfile(configuration.networkProfile);
+    const rpc = validateRpcUrl(configuration.evmNode ?? profile.evmNode, 'EVM RPC');
+    if (env.PYTH_EVM_RPC !== undefined && validateRpcUrl(env.PYTH_EVM_RPC, 'PYTH_EVM_RPC') !== rpc) {
+        throw new Error('PYTH_EVM_RPC conflicts with the selected Etherlink profile; use TEZFIN_EVM_RPC');
+    }
+    return rpc;
+}
+
+async function requestEvm(rpc, method, params) {
+    const result = await fetch(rpc, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: feedId,
-            method: 'eth_call',
-            params: [{
-                to: pythCore,
-                data: `${GET_PRICE_UNSAFE_SELECTOR}${feedId.replace(/^0x/, '')}`,
-            }, 'latest'],
-        }),
-    }).then((result) => result.json());
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(20000),
+    });
+    if (!result.ok) throw new Error(`${method} returned HTTP ${result.status}`);
+    const response = await result.json();
     if (response.error) {
-        throw new Error(`eth_call failed: ${JSON.stringify(response.error)}`);
+        throw new Error(`${method} failed: ${JSON.stringify(response.error)}`);
     }
-    if (typeof response.result !== 'string' || !/^0x[0-9a-fA-F]{256}$/.test(response.result)) {
+    return response.result;
+}
+
+async function fetchOnchainPrice(feedId, configuration = config, env = process.env) {
+    const rpc = resolveOnchainRpc(configuration, env);
+    const pythCore = env.PYTH_CORE_ADDRESS || loadManifestPythCore();
+    if (!/^0x[0-9a-fA-F]{40}$/.test(pythCore)) {
+        throw new Error('PythCore must be an EVM contract address');
+    }
+    if (configuration.networkProfile?.startsWith('etherlink-')) {
+        const expected = getNetworkProfile(configuration.networkProfile).evmChainId;
+        const actual = await requestEvm(rpc, 'eth_chainId', []);
+        if (typeof actual !== 'string' || !/^0x[0-9a-fA-F]+$/.test(actual) || BigInt(actual) !== BigInt(expected)) {
+            throw new Error(`EVM chain mismatch: expected ${expected}, RPC reports ${actual}`);
+        }
+    }
+    const response = await requestEvm(rpc, 'eth_call', [{
+        to: pythCore,
+        data: `${GET_PRICE_UNSAFE_SELECTOR}${feedId.replace(/^0x/, '')}`,
+    }, 'latest']);
+    if (typeof response !== 'string' || !/^0x[0-9a-fA-F]{256}$/.test(response)) {
         throw new Error('eth_call returned a noncanonical 128-byte ABI response');
     }
-    const words = response.result.slice(2).match(/.{64}/g);
+    const words = response.slice(2).match(/.{64}/g);
     const rawPrice = decodeSigned256(words[0]);
     const rawConfidence = BigInt(`0x${words[1]}`);
     const exponent = Number(decodeSigned256(words[2]));
@@ -514,6 +540,8 @@ if (require.main === module) {
 
 module.exports = {
     FEEDS,
+    fetchOnchainPrice,
+    resolveOnchainRpc,
     calculateReport,
     calculateSystemAvailability,
     parseArgs,

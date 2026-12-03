@@ -6,6 +6,8 @@ const path = require('node:path');
 
 const {
     FEEDS,
+    fetchOnchainPrice,
+    resolveOnchainRpc,
     calculateReport,
     calculateSystemAvailability,
     parseArgs,
@@ -13,6 +15,41 @@ const {
     readSamples,
     summarizeFeed,
 } = require('../measure_pyth_confidence.js');
+const { getNetworkProfile } = require('../network_profiles.js');
+
+test('on-chain measurements follow the selected EVM profile without a legacy Mainnet fallback', () => {
+    const profile = getNetworkProfile('etherlink-shadownet');
+    assert.equal(resolveOnchainRpc(profile, {}), profile.evmNode);
+    assert.equal(resolveOnchainRpc({ ...profile, evmNode: 'https://custom.example/' }, {}), 'https://custom.example');
+    assert.throws(() => resolveOnchainRpc(profile, { PYTH_EVM_RPC: 'https://node.mainnet.etherlink.com' }), /conflicts/);
+    assert.equal(resolveOnchainRpc({}, { PYTH_EVM_RPC: 'http://localhost:8545' }), 'http://localhost:8545');
+});
+
+test('on-chain measurements check actual EVM identity before reading the configured contract', async (t) => {
+    const profile = getNetworkProfile('etherlink-shadownet');
+    const calls = [];
+    const words = [100n, 1n, -2n, 1000n].map((value) => BigInt.asUintN(256, value).toString(16).padStart(64, '0'));
+    let chainId = profile.evmChainId;
+    t.mock.method(global, 'fetch', async (url, options) => {
+        const request = JSON.parse(options.body);
+        calls.push({ url, ...request });
+        return {
+            ok: true,
+            json: async () => ({ result: request.method === 'eth_chainId' ? `0x${chainId.toString(16)}` : `0x${words.join('')}` }),
+        };
+    });
+    const env = { PYTH_CORE_ADDRESS: profile.pythCore };
+    const price = await fetchOnchainPrice(`0x${'01'.repeat(32)}`, profile, env);
+    assert.equal(price.rawPrice, '100');
+    assert.equal(calls[0].method, 'eth_chainId');
+    assert.equal(calls[1].url, profile.evmNode);
+    assert.equal(calls[1].params[0].to, profile.pythCore);
+    calls.length = 0;
+    chainId = 42793;
+    await assert.rejects(fetchOnchainPrice(`0x${'01'.repeat(32)}`, profile, env), /EVM chain mismatch/);
+    assert.equal(calls.length, 1);
+    await assert.rejects(fetchOnchainPrice('0x01', profile, { PYTH_CORE_ADDRESS: 'KT1-not-an-EVM-address' }), /EVM contract address/);
+});
 
 function sample(observedAt, publishTime = observedAt, ratio = 0.001, status = 'ok') {
     return status === 'ok'

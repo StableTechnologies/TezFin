@@ -3,7 +3,8 @@ const path = require('path');
 
 const { TezosToolkit } = require('@taquito/taquito');
 
-const config = require('./config.json');
+const { resolveNetworkConfig, checkNetworkExpectation } = require('./network_profiles.js');
+const config = resolveNetworkConfig(require('./config.json'));
 
 class PublicKeySigner {
     constructor(publicKeyHash, publicKey) {
@@ -49,6 +50,9 @@ async function main() {
     tezos.setProvider({ signer: new PublicKeySigner(publicKeyHash, publicKey) });
 
     const chainId = await tezos.rpc.getChainId();
+    if (config.networkProfile?.startsWith('etherlink-')) {
+        checkNetworkExpectation(config.networkProfile, config.networkProfile, chainId, rpc);
+    }
     if (config.chainId && chainId !== config.chainId && !process.env.TEZOS_RPC) {
         throw new Error(`Configured chain id ${config.chainId} does not match RPC chain id ${chainId}.`);
     }

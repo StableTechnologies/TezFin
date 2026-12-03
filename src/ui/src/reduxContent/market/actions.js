@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
-import { TezosLendingPlatform } from 'tezoslendingplatformjs';
+import { Comptroller, FToken, TezosLendingPlatform } from 'tezoslendingplatformjs';
 import {
-    GET_ALL_MARKET_DATA, GET_BORROWED_MARKET_DATA, GET_MARKET_DATA, GET_SUPPLIED_MARKET_DATA
+    GET_ALL_MARKET_DATA, GET_BORROWED_MARKET_DATA, GET_MARKET_DATA, GET_SUPPLIED_MARKET_DATA, GET_MARKET_ERROR
 } from './types';
 import { formatTokenData } from '../../util';
 import { tokens } from '../../components/Constants';
@@ -15,8 +15,13 @@ import { tokens } from '../../components/Constants';
  */
 export const marketAction = (comptroller, protocolAddresses, server) => async (dispatch) => {
     if (comptroller) {
-        const markets = await TezosLendingPlatform.GetMarkets(comptroller, protocolAddresses, server);
-        dispatch({ type: GET_MARKET_DATA, payload: markets });
+        try {
+            const currentComptroller = await Comptroller.GetStorage(protocolAddresses.comptroller, protocolAddresses, server);
+            const markets = await TezosLendingPlatform.GetMarkets(currentComptroller, protocolAddresses, server);
+            dispatch({ type: GET_MARKET_DATA, payload: markets });
+        } catch (error) {
+            dispatch({ type: GET_MARKET_ERROR, payload: error.message || String(error) });
+        }
     }
 };
 
@@ -32,6 +37,10 @@ export const allMarketAction = (account, markets) => (dispatch) => {
     const walletBalance = account.underlyingBalances || [];
     const suppliedMarket = TezosLendingPlatform.getSuppliedMarkets(account, markets);
     const borrowedMarket = TezosLendingPlatform.getBorrowedMarkets(account, markets);
+    const valuationAvailable = Object.values(markets).every((market) => market.currentPrice !== null);
+    const accountHasDebt = account.marketBalances
+        ? Object.values(account.marketBalances).some((balance) => balance.loanPrincipal.greater(0))
+        : undefined;
 
     const formattedTokens = marketTokens.map((token) => {
         if (Object.keys(markets).length > 0 && Object.prototype.hasOwnProperty.call(markets, token.assetType)) {
@@ -45,10 +54,15 @@ export const allMarketAction = (account, markets) => (dispatch) => {
                 ...token,
                 supply: { ...suppliedMarket[token.assetType] },
                 borrow: { ...borrowedMarket[token.assetType] },
-                usdPrice: new BigNumber(market.currentPrice.toString())
+                usdPrice: market.currentPrice === null ? null : new BigNumber(market.currentPrice.toString())
                     .div(new BigNumber(10).pow(new BigNumber(6)))
                     .toFixed(4),
                 marketSize: market.supply.totalAmount.toString(),
+                priceAvailable: market.currentPrice !== null,
+                valuationAvailable,
+                accountHasDebt,
+                supplyCap: market.supplyCap?.toString(),
+                suppliedUnderlying: FToken.applyExchangeRate(market.supply.totalAmount, market.storage).toFixed(0),
                 totalBorrowed: market.borrow.totalAmount.toString(),
                 available: market.available,
                 supplyRate: market.supply.rate.toString(),
@@ -96,6 +110,11 @@ export const suppliedMarketAction = (markets) => (dispatch) => {
             mintPaused,
             borrowPaused,
             redeemPaused,
+            priceAvailable,
+            valuationAvailable,
+            accountHasDebt,
+            supplyCap,
+            suppliedUnderlying,
             supply
         }) => ({
             assetType,
@@ -112,6 +131,11 @@ export const suppliedMarketAction = (markets) => (dispatch) => {
             mintPaused,
             borrowPaused,
             redeemPaused,
+            priceAvailable,
+            valuationAvailable,
+            accountHasDebt,
+            supplyCap,
+            suppliedUnderlying,
             ...supply
         })
     );
@@ -145,6 +169,9 @@ export const borrowedMarketAction = (markets) => (dispatch) => {
             mintPaused,
             borrowPaused,
             redeemPaused,
+            priceAvailable,
+            valuationAvailable,
+            accountHasDebt,
             borrow
         }) => ({
             assetType,
@@ -160,6 +187,9 @@ export const borrowedMarketAction = (markets) => (dispatch) => {
             mintPaused,
             borrowPaused,
             redeemPaused,
+            priceAvailable,
+            valuationAvailable,
+            accountHasDebt,
             ...borrow
         })
     );

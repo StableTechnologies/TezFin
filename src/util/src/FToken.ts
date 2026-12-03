@@ -53,7 +53,9 @@ export namespace FToken {
 
         // Get underlying cash held by the fToken contract
         let currentCash: bigInt.BigInteger;
-        if (underlying.tokenStandard === TokenStandard.XTZ) {
+        if (underlying.tokenStandard === TokenStandard.ERC20 || underlying.protectedMint) {
+            currentCash = bigInt(storage.currentCash.toString());
+        } else if (underlying.tokenStandard === TokenStandard.XTZ) {
             const toolkit = getToolkit(server);
             const balance = await toolkit.tz.getBalance(fTokenAddress);
             currentCash = bigInt(balance.toString());
@@ -93,9 +95,9 @@ export namespace FToken {
         assetType: AssetType;
         approvals?: { [address: string]: bigInt.BigInteger };
         supplyBalanceUnderlying: bigInt.BigInteger;
-        supplyBalanceUsd?: bigInt.BigInteger;
+        supplyBalanceUsd?: bigInt.BigInteger | null;
         loanBalanceUnderlying: bigInt.BigInteger;
-        loanBalanceUsd?: bigInt.BigInteger;
+        loanBalanceUsd?: bigInt.BigInteger | null;
         collateral?: boolean;
         loanPrincipal: bigInt.BigInteger;
         loanInterestIndex: bigInt.BigInteger;
@@ -112,6 +114,7 @@ export namespace FToken {
         currentIndex: bigInt.BigInteger,
         fTokenAddress: string,
         server: string,
+        strict = false,
     ): Promise<Balance> {
         try {
             const contract = await getContract(server, fTokenAddress);
@@ -121,17 +124,17 @@ export namespace FToken {
             let borrowPrincipal = bigInt(0);
             let borrowIndex = bigInt(0);
 
-            // Read ledger (supply balance)
+            // CERC20 storage omits field annotations; Taquito then exposes the same pairs positionally.
             const ledgerEntry = await storage.ledger.get(account);
             if (ledgerEntry) {
-                supplyBalance = bigInt(ledgerEntry.balance.toString());
+                supplyBalance = bigInt((ledgerEntry.balance ?? ledgerEntry[1]).toString());
             }
 
             // Read borrows
             const borrowEntry = await storage.borrows.get(account);
             if (borrowEntry) {
-                borrowPrincipal = bigInt(borrowEntry.principal.toString());
-                borrowIndex = bigInt(borrowEntry.interestIndex.toString());
+                borrowPrincipal = bigInt((borrowEntry.principal ?? borrowEntry[1]).toString());
+                borrowIndex = bigInt((borrowEntry.interestIndex ?? borrowEntry[0]).toString());
             }
 
             return {
@@ -144,6 +147,7 @@ export namespace FToken {
                 loanInterestIndex: borrowIndex,
             };
         } catch (e) {
+            if (strict) throw e;
             return {
                 assetType,
                 supplyBalanceUnderlying: bigInt(0),
@@ -174,8 +178,8 @@ export namespace FToken {
 
     // --- Pure math functions ---
 
-    export function GetCash(_storage: Storage): bigInt.BigInteger {
-        return bigInt(0);
+    export function GetCash(storage: Storage): bigInt.BigInteger {
+        return storage.currentCash;
     }
 
     export function applyExchangeRate(ftokenBalance: bigInt.BigInteger, storage: Storage): BigNumber {
@@ -459,6 +463,22 @@ export namespace FToken {
     export interface MintPair {
         underlying: AssetType;
         amount: number;
+        minShares?: string;
+    }
+
+    export function ProtectedMintMinimum(amount: number | string, storage: Storage): string {
+        if (!/^[1-9]\d*$/.test(String(amount)) ||
+            (typeof amount === 'number' && !Number.isSafeInteger(amount))) {
+            throw new Error('USDt deposit must be a positive exact base-unit amount');
+        }
+        const supply = storage.supply.totalSupply;
+        const scale = storage.expScale;
+        const rate = supply.isZero() ? storage.initialExchangeRateMantissa
+            : storage.currentCash.add(storage.borrow.totalBorrows).minus(storage.totalReserves).multiply(scale).divide(supply);
+        if (!rate.isPositive()) throw new Error('USDt deposit exchange rate is unavailable');
+        // Bound slippage including share rounding to 10 bps.
+        const denominator = rate.multiply(10000);
+        return bigInt(String(amount)).multiply(scale).multiply(9990).add(denominator).minus(1).divide(denominator).toString();
     }
 
     export interface RedeemPair {
@@ -497,17 +517,30 @@ export namespace FToken {
         }));
     }
 
+    export function RequiresProtectedMint(underlying: UnderlyingAsset): boolean {
+        return underlying.tokenStandard === TokenStandard.ERC20 || underlying.protectedMint === true;
+    }
+
     export function MintOperation(
         mint: MintPair,
         fTokenAddress: string,
         pkh: string,
+        protectedMint = false,
     ): TransferParams {
         const xtzAmount = mint.underlying === AssetType.XTZ ? mint.amount : 0;
+        const amount = { int: String(mint.amount) };
+        let value: NonNullable<TransferParams['parameter']>['value'] = amount;
+        if (protectedMint) {
+            if (!mint.minShares || !/^[1-9]\d*$/.test(mint.minShares)) {
+                throw new Error('Protected deposit requires a positive exact minimum share amount');
+            }
+            value = { prim: 'Pair', args: [amount, { int: mint.minShares }] };
+        }
         return {
             to: fTokenAddress,
             amount: xtzAmount,
             mutez: true,
-            parameter: { entrypoint: 'mint', value: { int: String(mint.amount) } },
+            parameter: { entrypoint: 'mint', value },
         };
     }
 

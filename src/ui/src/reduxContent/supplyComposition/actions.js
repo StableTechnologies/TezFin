@@ -15,6 +15,15 @@ import { tokenColor } from '../../components/Constants';
  */
 // eslint-disable-next-line import/prefer-default-export
 export const supplyCompositionAction = (suppliedMarkets) => async (dispatch) => {
+    if (suppliedMarkets.some((market) => market.priceAvailable === false)) {
+        dispatch({
+            type: GET_SUPPLY_COMPOSITION_DATA,
+            payload: {
+                assets: [], supplying: null, collateralized: null, totalCollateral: null
+            }
+        });
+        return;
+    }
     let supplyComposition = {};
     const assets = [];
     let supplying = 0;

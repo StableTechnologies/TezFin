@@ -1,4 +1,5 @@
 import * as config from '../config/config.json';
+import { assertLegacyPostdeployNetwork } from './network';
 
 import {
     KeyStore,
@@ -26,6 +27,7 @@ export async function sendOperations(
     keystore: KeyStore,
     signer: Signer,
 ): Promise<string> {
+    await assertLegacyPostdeployNetwork(config.tezosNode);
     const transactions: Transaction[] = operations.map((operation) => {
         if (!operation.parameter) {
             throw new Error(`Missing contract parameters for operation to ${operation.to}`);

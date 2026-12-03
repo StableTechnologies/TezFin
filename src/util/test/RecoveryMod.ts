@@ -93,7 +93,10 @@ describe('recovery operation groups', () => {
 describe('oracle failures', () => {
     const toolkitModule = require('../src/toolkit');
     const originalGetToolkit = toolkitModule.getToolkit;
+    const originalAssertProtocolNetwork = toolkitModule.assertProtocolNetwork;
+    const originalGetContract = toolkitModule.getContract;
     const originalGetPrice = PriceFeed.GetPrice;
+    const originalGetValidatedPrice = PriceFeed.GetValidatedPrice;
     const originalGetFTokenStorage = FToken.GetStorage;
     const originalGetInterestRateStorage = InterestRateModel.GetStorage;
     const oracleError = new Error('oracle unavailable');
@@ -150,6 +153,7 @@ describe('oracle failures', () => {
     } as Comptroller.Storage;
 
     beforeEach(() => {
+        toolkitModule.assertProtocolNetwork = async () => {};
         toolkitModule.getToolkit = () => ({
             rpc: {
                 getBlockHeader: async () => ({ level: 10 }),
@@ -158,13 +162,19 @@ describe('oracle failures', () => {
         (PriceFeed as any).GetPrice = async () => {
             throw oracleError;
         };
+        (PriceFeed as any).GetValidatedPrice = async () => {
+            throw oracleError;
+        };
         (FToken as any).GetStorage = async () => fTokenStorage();
         (InterestRateModel as any).GetStorage = async () => rateModel;
     });
 
     afterEach(() => {
+        toolkitModule.assertProtocolNetwork = originalAssertProtocolNetwork;
         toolkitModule.getToolkit = originalGetToolkit;
+        toolkitModule.getContract = originalGetContract;
         (PriceFeed as any).GetPrice = originalGetPrice;
+        (PriceFeed as any).GetValidatedPrice = originalGetValidatedPrice;
         (FToken as any).GetStorage = originalGetFTokenStorage;
         (InterestRateModel as any).GetStorage = originalGetInterestRateStorage;
     });
@@ -188,7 +198,7 @@ describe('oracle failures', () => {
             'tz1-user',
         );
 
-        expect(markets[AssetType.XTZ].currentPrice.toString()).to.equal('0');
+        expect(markets[AssetType.XTZ].currentPrice?.toString()).to.equal('0');
         expect(entrypoints(redeemOperations)).to.deep.equal(['accrueInterest', 'redeem']);
         expect(entrypoints(repayOperations)).to.deep.equal(['accrueInterest', 'repayBorrow']);
     });
@@ -207,6 +217,58 @@ describe('oracle failures', () => {
         }
 
         expect(thrown).to.equal(oracleError);
+    });
+
+    it('keeps Etherlink native market data but marks missing prices and USD liquidity as unavailable, not zero', async () => {
+        const addresses = protocolAddresses(false);
+        addresses.network = Network.EtherlinkShadownet;
+        addresses.fTokens = { [AssetType.XTZ]: fXTZ };
+        addresses.fTokensReverse = { [fXTZ]: AssetType.XTZ };
+        addresses.interestRateModel = { [AssetType.XTZ]: 'KT1-rate-model' };
+        const markets = await TezosLendingPlatform.GetMarkets(comptrollerStorage, addresses, 'https://rpc.example');
+        expect(markets.XTZ.currentPrice).to.equal(null);
+        expect(markets.XTZ.cashUsd).to.equal(null);
+        expect(markets.XTZ.priceError).to.equal('oracle unavailable');
+        expect(markets.XTZ.cash.toString()).to.equal('100');
+        expect(markets.XTZ.available.toString()).to.equal('100');
+    });
+
+    it('values Etherlink markets only with the Comptroller-validated price, not a raw quote it would reject', async () => {
+        const addresses = protocolAddresses(false);
+        addresses.network = Network.EtherlinkShadownet;
+        addresses.fTokens = { [AssetType.XTZ]: fXTZ };
+        addresses.fTokensReverse = { [fXTZ]: AssetType.XTZ };
+        addresses.interestRateModel = { [AssetType.XTZ]: 'KT1-rate-model' };
+        (PriceFeed as any).GetPrice = async () => bigInt(400000);
+        const calls: any[] = [];
+        (PriceFeed as any).GetValidatedPrice = async (...args: any[]) => {
+            calls.push(args);
+            throw new Error('ASSET_PRICE_CHANGE_TOO_LARGE');
+        };
+        const markets = await TezosLendingPlatform.GetMarkets(comptrollerStorage, addresses, 'https://rpc.example');
+        expect(markets.XTZ.currentPrice).to.equal(null);
+        expect(markets.XTZ.priceError).to.equal('ASSET_PRICE_CHANGE_TOO_LARGE');
+        expect(calls[0].slice(0, 5)).to.deep.equal([AssetType.XTZ, 'KT1-oracle', 'KT1-guard', fXTZ, comptrollerStorage.markets.XTZ]);
+    });
+
+    it('passes the Comptroller previous raw price and timestamp to getValidatedPrice', async () => {
+        let request: any;
+        toolkitModule.getContract = async () => ({ contractViews: { getValidatedPrice: (args: any) => {
+            request = args;
+            return { executeView: async () => ({ 0: '2026-12-02T00:00:00Z', 1: '227000' }) };
+        } } });
+        const price = await originalGetValidatedPrice(AssetType.XTZ, 'KT1-oracle', 'KT1-guard', fXTZ, {
+            price: bigInt('226000000000000000'), priceExp: bigInt('1000000000000'), priceTimestamp: '2026-12-01T23:59:00.000Z',
+        }, 'https://rpc.example');
+        expect(price.toString()).to.equal('227000');
+        expect(request).to.deep.equal({ comptroller: 'KT1-guard', cToken: fXTZ, requestedAsset: 'XTZ-USD',
+            previousPrice: '226000', previousTimestamp: '2026-12-01T23:59:00.000Z' });
+    });
+
+    it('decodes packed Michelson FAILWITH strings from oracle view errors', () => {
+        const raw = new Error('InterpretError(FailedWith { ty: 0x0368, with: 0x0100000016505954485f53544154494343414c4c5f4641494c4544 })');
+        expect(TezosLendingPlatform.describeOracleError(raw)).to.equal('PYTH_STATICCALL_FAILED');
+        expect(TezosLendingPlatform.describeOracleError(new Error('timeout'))).to.equal('timeout');
     });
 });
 

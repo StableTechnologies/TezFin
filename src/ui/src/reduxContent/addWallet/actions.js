@@ -1,4 +1,4 @@
-import { TezosLendingPlatform } from 'tezoslendingplatformjs';
+import { TezosLendingPlatform, isEtherlinkNetwork } from 'tezoslendingplatformjs';
 
 import { GET_ACCOUNT } from './types';
 import { captureWalletSession, assertWalletSession } from '../../util';
@@ -13,7 +13,12 @@ import { captureWalletSession, assertWalletSession } from '../../util';
  */
 export const addWalletAction = (address, server, protocolAddresses, comptroller, markets, isCurrent = () => true) => async (dispatch) => {
     const session = await captureWalletSession(address);
-    const account = await TezosLendingPlatform.GetAccount(address, markets, comptroller, protocolAddresses, server);
+    // Etherlink reads are strict, so wait for every market; legacy networks keep healthy markets' balances.
+    const incompleteL2 = protocolAddresses && isEtherlinkNetwork(protocolAddresses.network)
+        && Object.keys(markets).length !== Object.keys(protocolAddresses.fTokens).length;
+    const account = !protocolAddresses || incompleteL2
+        ? { address: session.address }
+        : await TezosLendingPlatform.GetAccount(address, markets, comptroller, protocolAddresses, server);
     await assertWalletSession(session);
     if (isCurrent()) {
         dispatch({ type: GET_ACCOUNT, payload: account });

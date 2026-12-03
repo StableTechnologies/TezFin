@@ -72,6 +72,11 @@ class ComptrollerMock(CMPTInterface.ComptrollerInterface):
         sp.set_type(params, CMPTInterface.TLiquidateBorrowAllowed)
 
     @sp.onchain_view()
+    def liquidationAllowed(self, params):
+        sp.set_type(params, CMPTInterface.TLiquidateBorrowAllowed)
+        sp.result(True)
+
+    @sp.onchain_view()
     def liquidateCalculateSeizeTokens(self, params):
         sp.set_type(params, CMPTInterface.TLiquidateCalculateSeizeTokens)
         # The exact collateral valuation is not relevant to cash movement in

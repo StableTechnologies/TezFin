@@ -369,6 +369,14 @@ class CToken(CTI.CTokenInterface, Exponential.Exponential, SweepTokens.SweepToke
             cTokenBorrowed=sp.self_address, cTokenCollateral=cTokenCollateral, borrower=borrower, liquidator=liquidator, repayAmount=repayAmount)
         sp.transfer(transferData, sp.mutez(0), c)
 
+    def verifyEtherlinkLiquidation(self, collateral, borrower, liquidator, amount):
+        self.verifyNotInternal()
+        request = sp.record(cTokenBorrowed=sp.self_address, cTokenCollateral=collateral,
+                            borrower=borrower, liquidator=liquidator, repayAmount=amount)
+        sp.verify(sp.view("liquidationAllowed", self.data.comptroller, request, t=sp.TBool)
+                  .open_some("LIQUIDATION_CHECK_FAILED"), "LIQUIDATION_NOT_ALLOWED")
+        self.verifyRepayBorrowAllowed(liquidator, borrower, amount)
+
     def liquidateBorrowFresh(self, liquidator, borrower, repayAmount, cTokenCollateral):
         sp.verify(borrower != liquidator,
                   EC.CT_LIQUIDATE_LIQUIDATOR_IS_BORROWER)

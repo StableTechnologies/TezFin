@@ -1,7 +1,7 @@
 {
   "networkProfile": "shadownet",
-  "tezosNode": "https://michelson.etherlink.shadownet.octez.io",
-  "chainId": "NetXtLrzvQDobza",
+  "tezosNode": "https://rpc.shadownet.teztnets.com",
+  "chainId": "NetXsqzbfFenSTS",
   "feeSafetyMultiplier": 1.2,
   "originator": {
     "pkh": "tz1XTWbfhyWK9xmPAa6TyQUSv437JFgZDzgA"
