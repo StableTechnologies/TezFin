@@ -115,6 +115,14 @@ test('full preparation binds network-specific USDt and the same reviewed single-
         assert.equal(core.plan(m).marketActivation, 'NOT_INCLUDED_ALL_MARKETS_PAUSED');
         assert.throws(() => protocol.requireReady(m), /Missing explicit/);
         assert.doesNotThrow(() => protocol.validateManifest(manifest(profile)));
+        const zeroLimit = manifest(profile);
+        zeroLimit.ProtocolParameters.markets.XTZ.priceBounds.maxChangeBps = '0';
+        assert.throws(() => protocol.validateManifest(zeroLimit), /XTZ.maxChangeBps/);
+        const closed = manifest(profile);
+        for (const market of Object.values(closed.ProtocolParameters.markets)) Object.assign(market, { supplyCap: '0', borrowCap: '0' });
+        assert.doesNotThrow(() => protocol.validateManifest(closed));
+        closed.ProtocolParameters.markets.USDT.supplyCap = '-1';
+        assert.throws(() => protocol.validateManifest(closed), /USDT.supplyCap/);
     }
     const bad = manifest('etherlink-mainnet');
     bad.USDt = manifest().USDt;

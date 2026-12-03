@@ -53,12 +53,12 @@ export namespace FToken {
 
         // Get underlying cash held by the fToken contract
         let currentCash: bigInt.BigInteger;
-        if (underlying.tokenStandard === TokenStandard.XTZ) {
+        if (underlying.tokenStandard === TokenStandard.ERC20 || underlying.protectedMint) {
+            currentCash = bigInt(storage.currentCash.toString());
+        } else if (underlying.tokenStandard === TokenStandard.XTZ) {
             const toolkit = getToolkit(server);
             const balance = await toolkit.tz.getBalance(fTokenAddress);
             currentCash = bigInt(balance.toString());
-        } else if (underlying.tokenStandard === TokenStandard.ERC20) {
-            currentCash = bigInt(storage.currentCash.toString());
         } else {
             currentCash = await getUnderlyingBalance(underlying, fTokenAddress, server);
         }
@@ -517,6 +517,10 @@ export namespace FToken {
         }));
     }
 
+    export function RequiresProtectedMint(underlying: UnderlyingAsset): boolean {
+        return underlying.tokenStandard === TokenStandard.ERC20 || underlying.protectedMint === true;
+    }
+
     export function MintOperation(
         mint: MintPair,
         fTokenAddress: string,
@@ -528,7 +532,7 @@ export namespace FToken {
         let value: NonNullable<TransferParams['parameter']>['value'] = amount;
         if (protectedMint) {
             if (!mint.minShares || !/^[1-9]\d*$/.test(mint.minShares)) {
-                throw new Error('USDt deposit requires a positive exact minimum share amount');
+                throw new Error('Protected deposit requires a positive exact minimum share amount');
             }
             value = { prim: 'Pair', args: [amount, { int: mint.minShares }] };
         }

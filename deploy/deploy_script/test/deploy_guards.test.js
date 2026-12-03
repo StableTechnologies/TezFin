@@ -769,3 +769,11 @@ test('mainnet oracle guard: rejects milliseconds, future timestamps, stale price
         /price is stale/,
     );
 });
+
+test('checked-in default deploy config is the Tezos L1 profile with its own chain id', () => {
+    const checkedIn = require('../config.json');
+    const profile = require('../network_profiles.js').getNetworkProfile(checkedIn.networkProfile);
+    // Legacy L1 compile targets read this default; Etherlink runs take their profile from the run manifest.
+    assert.equal(checkedIn.networkProfile.startsWith('etherlink-'), false);
+    assert.equal(checkedIn.chainId, profile.chainId);
+});

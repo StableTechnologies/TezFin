@@ -155,8 +155,9 @@ def production_comptroller():
     comptroller.seedPrice(market.address).run(level=1)
     comptroller.seedLiquidity(alice).run(level=1)
     market.borrow(10).run(sender=alice, level=1)
-    xtz = CXTZ.CXTZ(comptroller.address, market.data.interestRateModel, bob,
-                    sp.big_map(tkey=sp.TString, tvalue=sp.TBytes), {"decimals": sp.bytes("0x36")})
+    xtz = CXTZ.EtherlinkCXTZ(comptroller_=comptroller.address, interestRateModel_=market.data.interestRateModel,
+                            administrator_=bob, metadata_=sp.big_map(tkey=sp.TString, tvalue=sp.TBytes),
+                            token_metadata_={"decimals": sp.bytes("0x36")})
     scenario += xtz
     xtz.accrueInterest().run(level=1)
     collateral = xtz.address
@@ -169,20 +170,36 @@ def production_comptroller():
         sender=bob, level=1, valid=False, exception="CMPT_COLLATERAL_NOT_SEIZE_ELIGIBLE")
     comptroller.setSeizeEligibility(cToken=collateral, state=True).run(sender=bob, level=1)
     comptroller.enterMarkets([market.address]).run(sender=alice, level=1)
-    comptroller.liquidateBorrowAllowed(cTokenBorrowed=market.address, cTokenCollateral=market.address,
-                                    borrower=alice, liquidator=bob, repayAmount=1).run(
-        sender=market.address, level=1, valid=False, exception="CMPT_COLLATERAL_NOT_SEIZE_ELIGIBLE")
-    comptroller.liquidateBorrowAllowed(cTokenBorrowed=market.address, cTokenCollateral=collateral,
-                                    borrower=alice, liquidator=bob, repayAmount=1).run(
-        sender=market.address, level=1, valid=False, exception="CMPT_COLLATERAL_NOT_PLEDGED")
-    comptroller.setCollateralFactor(cToken=collateral, newCollateralFactor=10 ** 17).run(sender=bob, level=1)
+    market.liquidateBorrow(borrower=alice, cTokenCollateral=market.address, repayAmount=1).run(
+        sender=bob, level=1, valid=False)
+    market.liquidateBorrow(borrower=alice, cTokenCollateral=collateral, repayAmount=1).run(
+        sender=bob, level=1, valid=False)
+    comptroller.setCollateralFactor(cToken=collateral, newCollateralFactor=4 * 10 ** 17).run(sender=bob, level=1)
     comptroller.setSeizeEligibility(cToken=collateral, state=False).run(
         sender=bob, level=1, valid=False, exception="CMPT_COLLATERAL_FACTOR_NOT_ZERO")
     comptroller.enterMarkets([collateral]).run(sender=alice, level=1)
-    comptroller.setCollateralFactor(cToken=collateral, newCollateralFactor=0).run(sender=bob, level=1)
-    comptroller.liquidateBorrowAllowed(cTokenBorrowed=market.address, cTokenCollateral=collateral,
-                                    borrower=alice, liquidator=bob, repayAmount=1).run(sender=market.address, level=1)
-    market.repayBorrow(10).run(sender=alice, level=1)
+    comptroller.setMintPaused(cToken=collateral, state=False).run(sender=bob, level=1)
+    comptroller.setMarketCaps(cToken=collateral, supplyCap=100, borrowCap=0).run(sender=bob, level=1)
+    xtz.mint(amount=20, minShares=20).run(sender=alice, amount=sp.mutez(20), level=1)
+    xtz.accrueInterest().run(sender=bob, amount=sp.mutez(50), level=1)
+    scenario.verify(xtz.balance == sp.mutez(70))
+    scenario.verify(xtz.data.currentCash == 20)
+    xtz.mint(amount=10, minShares=11).run(sender=alice, amount=sp.mutez(10), level=1, valid=False,
+                                         exception="XTZ_MIN_SHARES_NOT_MET")
+    xtz.mint(amount=10, minShares=10).run(sender=bob, amount=sp.mutez(10), level=1)
+    scenario.verify(xtz.data.currentCash == 30)
+    gateway.fund(owner=BOB_BYTES, amount=20)
+    gateway.approve(spender=MARKET_EVM, amount=20).run(sender=bob)
+    market.liquidateBorrow(borrower=alice, cTokenCollateral=collateral, repayAmount=6).run(
+        sender=bob, level=1, valid=False, exception="LIQUIDATION_NOT_ALLOWED")
+    market.liquidateBorrow(borrower=alice, cTokenCollateral=collateral, repayAmount=5).run(sender=bob, level=1)
+    scenario.verify(market.data.borrows[alice].principal == 5)
+    scenario.verify(xtz.data.ledger[bob].balance == 15)
+    comptroller.setRedeemPaused(cToken=collateral, state=False).run(sender=bob, level=1)
+    xtz.redeemUnderlying(5).run(sender=bob, level=1)
+    scenario.verify(xtz.data.currentCash == 25)
+    scenario.verify(xtz.balance == sp.mutez(75))
+    market.repayBorrow(5).run(sender=alice, level=1)
     market.redeem(10).run(sender=alice, level=1)
     gateway.setMode(1)
     market.redeem(1).run(sender=alice, level=1, valid=False)

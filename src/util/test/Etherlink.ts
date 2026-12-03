@@ -110,6 +110,24 @@ describe('Etherlink browser NAC operations', () => {
         }
     });
 
+    it('sends protected native deposits without NAC permissions and preserves the old XTZ ABI', () => {
+        const legacyAddresses = {
+            ...addresses,
+            underlying: { ...addresses.underlying, XTZ: { ...addresses.underlying.XTZ, protectedMint: false } },
+        };
+        const deposit = { underlying: AssetType.XTZ, amount: 100, minShares: '99' };
+        const ops = TezosLendingPlatform.MintOpGroup(deposit, addresses, account);
+        expect(ops.map((op) => op.parameter?.entrypoint)).to.deep.equal(['accrueInterest', 'accrueInterest', 'mint']);
+        expect(ops[2]).to.deep.include({
+            to: addresses.fTokens.XTZ, amount: 100,
+            parameter: { entrypoint: 'mint', value: { prim: 'Pair', args: [{ int: '100' }, { int: '99' }] } },
+        });
+        expect(TezosLendingPlatform.MintOpGroup(deposit, legacyAddresses, account)[2].parameter?.value).to.deep.equal({ int: '100' });
+        expect(() => TezosLendingPlatform.MintOpGroup(
+            { ...deposit, minShares: undefined }, addresses, account,
+        )).to.throw('positive exact minimum share');
+    });
+
     it('omits the oracle-dependent liquidity update only for explicitly debt-free Etherlink withdrawals', () => {
         const redeem = { underlying: AssetType.USDT, amount: 1, amountInUnderlying: true };
         expect(TezosLendingPlatform.RedeemOpGroup(redeem, [], addresses, account, true)

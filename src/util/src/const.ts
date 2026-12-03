@@ -229,29 +229,29 @@ export const blocksPerMinute: Record<Network, number> = {
 export const etherlinkShadownetAddresses: ProtocolAddresses = {
   network: Network.EtherlinkShadownet,
   chainId: "NetXtLrzvQDobza",
-  comptroller: "KT1F7xAzaiSy6mAdyNVRAgV9vrMy5RjVPjdo",
-  governance: "KT1B6ABFBbdEsjj8h4isxHv5hZFPsdhiDyUH",
-  oracle: "KT1Cj46fkeJXL2dV9FhsFfS7QvsRRY8CiXRC",
+  comptroller: "KT1XrrAzfZvbEiJ1p5Z1FsEUGxwzwiDDxmzb",
+  governance: "KT1Acq7DJGpqcWeYUCrSbZwA66tLGbVbh6iS",
+  oracle: "KT1Xa3v7a4PZ96UxoEuhJT59hs9ATzgwHAte",
   fTokens: {
-    XTZ: "KT1CRAex33qmwH4KVaNmXaoBjaq9yx1KJyT2",
-    USDT: "KT1LQoCooH1JkyqJmcVHakf97XaPB6pegYbi",
+    XTZ: "KT1ArQECa35tZdizYTwXqxKshC6znzTimM8g",
+    USDT: "KT18eGjB3ErVWZw2stUu2xYFhsuqk4duLek2",
   },
   fTokensReverse: {
-    KT1CRAex33qmwH4KVaNmXaoBjaq9yx1KJyT2: AssetType.XTZ,
-    KT1LQoCooH1JkyqJmcVHakf97XaPB6pegYbi: AssetType.USDT,
+    KT1ArQECa35tZdizYTwXqxKshC6znzTimM8g: AssetType.XTZ,
+    KT18eGjB3ErVWZw2stUu2xYFhsuqk4duLek2: AssetType.USDT,
   },
   interestRateModel: {
-    XTZ: "KT1QuyEbj2CRxVwaW6iuZWX4jP4U3cXF75W9",
-    USDT: "KT1NpxJjtvRWVtZ7wA1NYhBZ5YA2mofqLsxs",
+    XTZ: "KT1NN5Vagvqv3M94wQ8XK2e4YkJfdnHgyL97",
+    USDT: "KT1ECW1e8NdY4vCPY3pkLj4HaE4QzFG7ddbw",
   },
   underlying: {
-    XTZ: { assetType: AssetType.XTZ, tokenStandard: TokenStandard.XTZ, decimals: 6 },
+    XTZ: { assetType: AssetType.XTZ, tokenStandard: TokenStandard.XTZ, decimals: 6, protectedMint: true },
     USDT: {
       assetType: AssetType.USDT,
       tokenStandard: TokenStandard.ERC20,
       decimals: 6,
       address: "0xcaF86109F34d74DE0e554FD5E652C412517374fb",
-      nacHelper: "KT1MJK7q7XyYHYhRhgQCdt9Xg8y9xUV52Bm5",
+      nacHelper: "KT1BjLaq8Q1DmydVgagB2FidGMCa1iAHwtTU",
     },
   },
 };

@@ -548,7 +548,9 @@ recorded administrator and must not silently accept a later handoff.
 borrow, redeem and liquidation remain paused for both listed markets.
 XTZ's borrow cap is zero (a real zero, not unlimited). The other finite caps
 and price bounds must be supplied explicitly; test fixtures are not recommended
-launch values. IRM accrues per Michelson level, which on Etherlink equals the EVM
+launch values. Any cap may be `0`, which blocks every mint/borrow in that market:
+Mainnet is deployed with all caps at zero and raised later with `setMarketCaps`
+once opening caps are approved. IRM accrues per Michelson level, which on Etherlink equals the EVM
 block number. The pipeline therefore derives per-block IRM values from the agreed
 annual USDt curve (historical L1 curve: 6.00% borrow APR at the 88% kink, ≈50% at
 100% utilization) and each profile's `blockTimeMs` in `deploy/network_profiles.json`

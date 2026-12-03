@@ -789,10 +789,14 @@ class Comptroller(CMPTInterface.ComptrollerInterface, Exponential.Exponential, O
         sp.set_type(params, sp.TRecord(cToken=sp.TAddress, minPrice=sp.TNat,
                                       maxPrice=sp.TNat, maxChangeBps=sp.TNat))
         self.verifyAdministrator()
+        self.verifyPriceChangeLimit(params.maxChangeBps)
         destination = sp.contract(OracleInterface.TPriceBounds,
                                   self.data.oracleAddress,
                                   "configurePriceBounds").open_some()
         sp.transfer(params, sp.mutez(0), destination)
+
+    def verifyPriceChangeLimit(self, limit):
+        pass
 
     """
         Sets the closeFactor used when liquidating borrows
@@ -971,10 +975,34 @@ class EtherlinkComptroller(Comptroller):
         Comptroller.__init__(self, *args, **kwargs,
                              seizeEligible=sp.map(tkey=sp.TAddress, tvalue=sp.TBool))
 
+    def verifyPriceChangeLimit(self, limit):
+        sp.verify(limit > 0, "PRICE_CHANGE_LIMIT_REQUIRED")
+
+    @sp.entry_point
+    def reanchorPrice(self, params):
+        sp.set_type(params, CMPTInterface.TPriceReanchor)
+        sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
+        self.verifyAdministrator()
+        self.verifyMarketListed(params.cToken)
+        market = self.data.markets[params.cToken]
+        price = sp.compute(sp.view("getValidatedPrice", self.data.oracleAddress, sp.record(
+            comptroller=sp.self_address, cToken=params.cToken, requestedAsset=market.name + "-USD",
+            previousPrice=sp.nat(0), previousTimestamp=sp.timestamp(0)),
+            t=sp.TPair(sp.TTimestamp, sp.TNat)).open_some("INVALID_ORACLE_PRICE"))
+        sp.verify((sp.snd(price) == params.expectedPrice) &
+                  (sp.fst(price) >= market.priceTimestamp), "REANCHOR_PRICE_MISMATCH")
+        self.data.markets[params.cToken].price = self.makeExp(sp.snd(price) * market.priceExp)
+        self.data.markets[params.cToken].priceTimestamp = sp.fst(price)
+        self.data.markets[params.cToken].updateLevel = sp.level
+
     @sp.entry_point
     def liquidateBorrowAllowed(self, params):
         sp.set_type(params, CMPTInterface.TLiquidateBorrowAllowed)
-        sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
+        sp.failwith("USE_LIQUIDATION_VIEW")
+
+    @sp.onchain_view()
+    def liquidationAllowed(self, params):
+        sp.set_type(params, CMPTInterface.TLiquidateBorrowAllowed)
         self.verifyMarketListed(params.cTokenBorrowed)
         self.verifyMarketListed(params.cTokenCollateral)
         sp.verify(~self.data.markets[params.cTokenBorrowed].liquidatePaused &
@@ -987,9 +1015,7 @@ class EtherlinkComptroller(Comptroller):
         borrowBalance = sp.fst(sp.view("borrowBalanceStoredView", params.cTokenBorrowed, params.borrower,
                                       t=sp.TPair(sp.TNat, sp.TNat)).open_some("INVALID ACCOUNT BORROW BALANCE VIEW"))
         maxClose = self.mulScalarTruncate(self.makeExp(self.data.closeFactorMantissa), borrowBalance)
-        sp.verify(maxClose >= params.repayAmount, EC.CMPT_TOO_MUCH_REPAY)
-        self.invalidateLiquidity(params.borrower)
-        self.invalidateLiquidity(params.liquidator)
+        sp.result((maxClose >= params.repayAmount) & (borrowBalance >= params.repayAmount))
 
     @sp.onchain_view()
     def seizeAllowed(self, params):

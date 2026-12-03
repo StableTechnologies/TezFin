@@ -531,8 +531,9 @@ export namespace TezosLendingPlatform {
     ): TransferParams[] {
         mint.underlying = mint.underlying.toUpperCase() as AssetType;
         let ops: TransferParams[] = [];
-        const protectedMint = protocolAddresses.underlying[mint.underlying]?.tokenStandard === TokenStandard.ERC20;
-        if (protectedMint) {
+        const underlying = protocolAddresses.underlying[mint.underlying];
+        const protectedMint = FToken.RequiresProtectedMint(underlying);
+        if (underlying.tokenStandard === TokenStandard.ERC20) {
             ops.push(ERC20Nac.RegisterAliasOperation(protocolAddresses.fTokens[mint.underlying], pkh));
         }
         // Accrue interest on all markets

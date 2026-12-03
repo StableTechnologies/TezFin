@@ -178,9 +178,7 @@ class CERC20(CToken.CToken):
         sp.verify(sp.amount == sp.mutez(0), "ERC20_TEZ")
 
     def verifyliquidateBorrowAllowed(self, cTokenCollateral, borrower, liquidator, repayAmount):
-        self.verifyIdle()
-        CToken.CToken.verifyliquidateBorrowAllowed(
-            self, cTokenCollateral, borrower, liquidator, repayAmount)
+        self.verifyEtherlinkLiquidation(cTokenCollateral, borrower, liquidator, repayAmount)
 
     def seizeInternal(self, seizerToken, liquidator, borrower, seizeTokens):
         self.verifyIdle()

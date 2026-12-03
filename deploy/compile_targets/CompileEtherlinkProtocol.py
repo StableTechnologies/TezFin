@@ -58,7 +58,7 @@ elif target in ("CXTZ", "CERC20"):
             "decimals": sp.bytes("0x36")})
     if target == "CXTZ":
         module = sp.io.import_script_from_url("file:contracts/CXTZ.py")
-        contract = module.CXTZ(**arguments)
+        contract = module.EtherlinkCXTZ(**arguments)
     else:
         module = sp.io.import_script_from_url("file:contracts/CERC20.py")
         contract = module.CERC20(

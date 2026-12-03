@@ -41,6 +41,7 @@ function entrypoints(type, result = {}) {
         byAddress[manifest[target]] = target;
         const size = await measureOriginationSize(files);
         assert.ok(size.opSize <= 32768, `${target} size ${size.opSize}`);
+        console.log(`[SIZE] ${manifest.networkProfile} ${target}: ${size.opSize}/32768 B`);
         state[target] = { status: 'deployed', address: manifest[target], artifact: {
             target, preview: false, ...files, contractSha256: sha(files.contractPath),
             storageSha256: sha(files.storagePath), binding: core.artifactBinding(manifest, target),
@@ -66,7 +67,13 @@ function entrypoints(type, result = {}) {
     const mintType = (target) => entrypoints(scripts[target].code.find((item) => item.prim === 'parameter').args[0]).mint;
     assert.equal(mintType('CERC20').prim, 'pair');
     assert.deepEqual(mintType('CERC20').args.map((item) => item.prim), ['nat', 'nat']);
-    assert.equal(mintType('CXTZ').prim, 'nat');
+    assert.equal(mintType('CXTZ').prim, 'pair');
+    assert.deepEqual(mintType('CXTZ').args.map((item) => item.prim), ['nat', 'nat']);
+    const reanchor = abstractions.Governance.methodsObject.reanchorPrice({
+        comptroller: manifest.Comptroller,
+        quote: { cToken: manifest.CXTZ, expectedPrice: '850000' },
+    }).toTransferParams();
+    assert.equal(reanchor.parameter.entrypoint, 'reanchorPrice');
     const aliases = new Map(protocol.TARGETS.concat('OriginatorAddress').map((name) =>
         [manifest[name], crypto.createHash('sha256').update(manifest[name]).digest('hex').slice(0,40)]));
     const resolveAlias = async (_, address) => aliases.get(address);

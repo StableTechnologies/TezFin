@@ -427,6 +427,14 @@ class Governance(GOVI.GovernanceInterface, SweepTokens.SweepTokens):
 
 class EtherlinkGovernance(Governance):
     @sp.entry_point
+    def reanchorPrice(self, params):
+        sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
+        self.verifyAdministrator()
+        sp.set_type(params, sp.TRecord(comptroller=sp.TAddress, quote=CToken.CMPI.TPriceReanchor))
+        contract = sp.contract(CToken.CMPI.TPriceReanchor, params.comptroller, "reanchorPrice").open_some()
+        sp.transfer(params.quote, sp.mutez(0), contract)
+
+    @sp.entry_point
     def setSeizeEligibility(self, params):
         sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
         self.verifyAdministrator()

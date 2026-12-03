@@ -131,6 +131,7 @@ export interface UnderlyingAsset {
     balancesMapId?: number;
     tokenId?: number;
     nacHelper?: string;
+    protectedMint?: boolean;
 }
 
 /*

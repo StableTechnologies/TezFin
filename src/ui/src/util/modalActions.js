@@ -33,10 +33,9 @@ export const supplyTokenAction = async (tokenDetails, amount, close, setTokenTex
     try {
         const spenderAlias = await getSpenderAlias(tokenDetails.assetType, protocolAddresses);
         const token = protocolAddresses.underlying[tokenDetails.assetType];
-        if (token.tokenStandard === TokenStandard.ERC20) {
-            const storage = await FToken.GetStorage(
-                protocolAddresses.fTokens[tokenDetails.assetType], token, server, token.tokenStandard
-            );
+        if (FToken.RequiresProtectedMint(token)) {
+            const marketAddress = protocolAddresses.fTokens[tokenDetails.assetType];
+            const storage = await FToken.GetStorage(marketAddress, token, server, token.tokenStandard);
             mintPair.minShares = FToken.ProtectedMintMinimum(amount, storage);
         }
         const mint = TezosLendingPlatform.MintOpGroup(

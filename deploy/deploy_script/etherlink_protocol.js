@@ -128,7 +128,8 @@ function validateParameters(parameters, blockTimeMs) {
             throw new Error(`${symbol} IRM must match the agreed annual curve at the ${blockTimeMs} ms network block time`);
         }
         for (const key of ['supplyCap', 'borrowCap']) {
-            if (market[key] !== null) nat(market[key], `${symbol}.${key}`, undefined, key === 'supplyCap' || symbol === 'USDT' ? 1n : 0n);
+            // 0 is a real zero (Comptroller rejects any mint/borrow), used to deploy closed until caps are approved.
+            if (market[key] !== null) nat(market[key], `${symbol}.${key}`);
         }
         for (const [key, value] of Object.entries(market.irm)) {
             if (value !== null) nat(value, `${symbol}.irm.${key}`, key === 'kink' ? SCALE : undefined);
@@ -139,7 +140,7 @@ function validateParameters(parameters, blockTimeMs) {
             if (rate > 800000000000n) throw new Error(`${symbol} IRM exceeds CToken maximum borrow rate`);
         }
         for (const [key, value] of Object.entries(market.priceBounds)) {
-            if (value !== null) nat(value, `${symbol}.${key}`, key === 'maxChangeBps' ? 10000n : undefined, key === 'maxChangeBps' ? 0n : 1n);
+            if (value !== null) nat(value, `${symbol}.${key}`, key === 'maxChangeBps' ? 10000n : undefined, 1n);
         }
         if (market.priceBounds.minPrice !== null && market.priceBounds.maxPrice !== null &&
             BigInt(market.priceBounds.minPrice) > BigInt(market.priceBounds.maxPrice)) throw new Error('Price bounds are reversed');
