@@ -20,8 +20,8 @@ function manifest(profile = 'etherlink-shadownet', deployed = false) {
     const p = result.ProtocolParameters;
     for (const [index, feed] of Object.values(p.feeds).entries()) feed.feedId = `0x${String(index + 1).repeat(64)}`;
     for (const [symbol, market] of Object.entries(p.markets)) {
-        market.supplyCap = '1000000000';
-        market.borrowCap = symbol === 'XTZ' ? '0' : '500000000';
+        market.supplyCap = profile === 'etherlink-mainnet' ? '0' : '1000000000';
+        market.borrowCap = profile === 'etherlink-mainnet' || symbol === 'XTZ' ? '0' : '500000000';
         market.priceBounds = { minPrice: '1', maxPrice: '1000000000000', maxChangeBps: '2000' };
     }
     p.externalCodeHashes = { PythCore: 'a'.repeat(64), PythCoreImplementation: 'c'.repeat(64), USDt: 'b'.repeat(64) };

@@ -546,11 +546,12 @@ recorded administrator and must not silently accept a later handoff.
 
 **No activation is included on either network.** Transfers stay paused; mint,
 borrow, redeem and liquidation remain paused for both listed markets.
-XTZ's borrow cap is zero (a real zero, not unlimited). The other finite caps
-and price bounds must be supplied explicitly; test fixtures are not recommended
-launch values. Any cap may be `0`, which blocks every mint/borrow in that market:
-Mainnet is deployed with all caps at zero and raised later with `setMarketCaps`
-once opening caps are approved. IRM accrues per Michelson level, which on Etherlink equals the EVM
+XTZ's borrow cap is zero (a real zero, not unlimited). On Shadownet, supply
+and USDt borrow caps can use explicit finite test values. Price bounds must
+also be supplied explicitly. On Mainnet, the initial deployment manifest must
+specify `0` for both supply and borrow caps of both markets. A zero cap blocks
+positive mint/borrow amounts. Set nonzero opening caps later through governance
+with `setMarketCaps`, only after separate approval. IRM accrues per Michelson level, which on Etherlink equals the EVM
 block number. The pipeline therefore derives per-block IRM values from the agreed
 annual USDt curve (historical L1 curve: 6.00% borrow APR at the 88% kink, ≈50% at
 100% utilization) and each profile's `blockTimeMs` in `deploy/network_profiles.json`
@@ -1322,8 +1323,17 @@ L2 builds retain the original dashboard layout, navigation, composition panels,
 market tables and modal components. The same application uses the selected L2
 profile and Beacon custom network; there is no replacement network-only page.
 Etherlink Shadownet selects the checked XTZ/CERC20 deployment in
-[`etherlinkShadownetAddresses`](src/util/src/const.ts), copied from
-`TezFinBuild/l2_runs/etherlink-shadownet-20261201-e2e/manifest.json`.
+[`etherlinkShadownetAddresses`](src/util/src/const.ts), run
+`etherlink-shadownet-20261203T084216Z` ([public manifest](docs/deployments/etherlink-shadownet-20261203T084216Z/manifest.json),
+[checker results and source revision](docs/deployments/etherlink-shadownet-20261203T084216Z/checker-results.json)).
+All 17 configuration stages were confirmed; the checker passed at block
+`7668317` before market activation. The saved SmartPy code and initial storage
+for all eight contracts were reproduced byte-for-byte from
+[`40458f3`](https://github.com/StableTechnologies/TezFin/commit/40458f3624b6f9bf3ba4abc6883aec15a44f4848).
+Runs `etherlink-shadownet-20261201-e2e` and `etherlink-shadownet-20261201-tz`
+are earlier deployments with different contracts. In particular, the
+15-stage result for `20261201-tz` and receipts from either earlier deployment
+are not evidence for the current dashboard contracts.
 It lists only XTZ and the selected 6-decimal mock USDt. Mainnet remains explicitly
 unconfigured (`null`), never a copy of L1 or Shadownet addresses. Legacy L1/Previewnet
 registries and FA1.2/FA2 token paths remain separate.

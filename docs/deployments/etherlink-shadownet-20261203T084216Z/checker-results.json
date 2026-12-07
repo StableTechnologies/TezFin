@@ -1,0 +1,33 @@
+{
+  "run": "etherlink-shadownet-20261203T084216Z",
+  "networkProfile": "etherlink-shadownet",
+  "sourceRevision": "40458f3624b6f9bf3ba4abc6883aec15a44f4848",
+  "sourceVerification": "SmartPy 0.16.0, Kathmandu: code and initial storage SHA-256 matched for all eight targets using their saved compile manifests.",
+  "configurationStagesConfirmed": 17,
+  "manifestSha256": "5878581c57fa94e83262a988566508d38b9f5f9dbfceac1c714dd292cb0ef51b",
+  "checkedAt": "2026-12-03T08:46:39.861Z",
+  "snapshot": {
+    "level": 7668317,
+    "michelsonHash": "BLJ9mhcH5i8MhuWZGtm2TJqKSUfPkpmCfhh2BNSxeLAQGQsW1ny",
+    "evmHash": "0xe7699801c036225db380d9ec519b279a34486a7480208dbcf12e6c202ce3e678"
+  },
+  "scope": "Summary of the original paused-state deployment checker snapshot. This does not attest to price freshness or lending E2E.",
+  "status": "PASS",
+  "checks": {
+    "inventory-artifacts": "PASS",
+    "deployment-journal": "PASS",
+    "rpc": "PASS",
+    "TezFinOracle": "PASS",
+    "Governance": "PASS",
+    "Comptroller": "PASS",
+    "ERC20NacHelper": "PASS",
+    "CXTZ_IRM": "PASS",
+    "CERC20_IRM": "PASS",
+    "CXTZ": "PASS",
+    "CERC20": "PASS",
+    "USDt": "PASS",
+    "PythCore": "PASS",
+    "PythCoreImplementation": "PASS",
+    "evm-snapshot": "PASS"
+  }
+}

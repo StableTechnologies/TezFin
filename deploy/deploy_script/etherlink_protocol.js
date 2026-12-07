@@ -113,7 +113,7 @@ function nat(value, label, maximum = 2n ** 256n - 1n, minimum = 0n) {
         BigInt(value) < minimum || BigInt(value) > maximum) throw new Error(`Invalid decimal ${label}`);
 }
 
-function validateParameters(parameters, blockTimeMs) {
+function validateParameters(parameters, blockTimeMs, profile) {
     if (!micheline_equal(mergeParameters(template(), parameters), parameters)) throw new Error('ProtocolParameters must include the complete parameter schema');
     if (parameters.maxPriceAgeSeconds !== 300 || parameters.protocolSeizeShareMantissa !== SEIZE_SHARE) {
         throw new Error('Protocol age/seize policy differs from the agreed network policy');
@@ -128,8 +128,11 @@ function validateParameters(parameters, blockTimeMs) {
             throw new Error(`${symbol} IRM must match the agreed annual curve at the ${blockTimeMs} ms network block time`);
         }
         for (const key of ['supplyCap', 'borrowCap']) {
-            // 0 is a real zero (Comptroller rejects any mint/borrow), used to deploy closed until caps are approved.
-            if (market[key] !== null) nat(market[key], `${symbol}.${key}`);
+            if (market[key] === null) continue;
+            nat(market[key], `${symbol}.${key}`);
+            if (profile === 'etherlink-mainnet' && market[key] !== '0') {
+                throw new Error(`Mainnet initial ${symbol}.${key} must be zero; set opening caps through governance`);
+            }
         }
         for (const [key, value] of Object.entries(market.irm)) {
             if (value !== null) nat(value, `${symbol}.irm.${key}`, key === 'kink' ? SCALE : undefined);
@@ -191,7 +194,7 @@ function validateManifest(manifest) {
     }
     const addresses = TARGETS.map((target) => manifest[target]).filter(Boolean);
     if (new Set(addresses).size !== addresses.length) throw new Error('Protocol contract addresses must be distinct');
-    validateParameters(manifest.ProtocolParameters, network.blockTimeMs);
+    validateParameters(manifest.ProtocolParameters, network.blockTimeMs, manifest.networkProfile);
     return network;
 }
 

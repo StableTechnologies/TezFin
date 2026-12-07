@@ -148,6 +148,17 @@ test('Shadownet originates all eight dependency-bound targets and resumes withou
     assert.equal(inputs.MarketActivationApproved, false);
 });
 
+test('initial Mainnet caps must all be zero while Shadownet accepts finite test caps', () => {
+    assert.doesNotThrow(() => protocol.requireReady(manifest('etherlink-mainnet')));
+    for (const [asset, key] of [['XTZ', 'supplyCap'], ['XTZ', 'borrowCap'], ['USDT', 'supplyCap'], ['USDT', 'borrowCap']]) {
+        const inputs = manifest('etherlink-mainnet');
+        inputs.ProtocolParameters.markets[asset][key] = '1';
+        assert.throws(() => core.plan(inputs), key === 'borrowCap' && asset === 'XTZ'
+            ? /Invalid XTZ market policy/ : /Mainnet initial .* must be zero/);
+    }
+    assert.doesNotThrow(() => protocol.requireReady(manifest('etherlink-shadownet')));
+});
+
 test('Mainnet requires exact reviewed intent, budget and approvals; failed preflight never reads a signer', async (t) => {
     const { directory, inputs } = setup(t, 'etherlink-mainnet');
     const sequence = [];
@@ -155,7 +166,7 @@ test('Mainnet requires exact reviewed intent, budget and approvals; failed prefl
     delete process.env.L2_MAINNET_DEPLOY_CONFIRM;
     await assert.rejects(core.deployCore(inputs, directory, protocol.TARGETS, deps), /approvalDigest/);
     process.env.L2_MAINNET_DEPLOY_CONFIRM = protocol.approvalDigest(inputs);
-    inputs.ProtocolParameters.markets.USDT.supplyCap = '2000000000';
+    inputs.ProtocolParameters.writeLimits.maxFeeMutez = '200000';
     await assert.rejects(core.deployCore(inputs, directory, protocol.TARGETS, deps), /approvalDigest/);
     process.env.L2_MAINNET_DEPLOY_CONFIRM = protocol.approvalDigest(inputs);
     inputs.CoreRiskParametersApproved = false;
