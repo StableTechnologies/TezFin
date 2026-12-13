@@ -90,6 +90,20 @@ describe('recovery operation groups', () => {
     });
 });
 
+describe('recovery balances', () => {
+    it('flags an unreadable position instead of reporting a verified zero debt', async () => {
+        const toolkit = require('../src/toolkit');
+        const original = toolkit.getContract;
+        try {
+            toolkit.getContract = async () => { throw new Error('offline'); };
+            const balance = await FToken.GetBalance('tz1-user', AssetType.XTZ, bigInt(1), fXTZ, 'https://rpc.example');
+            expect(balance.readFailed).to.equal(true);
+        } finally {
+            toolkit.getContract = original;
+        }
+    });
+});
+
 describe('oracle failures', () => {
     const toolkitModule = require('../src/toolkit');
     const originalGetToolkit = toolkitModule.getToolkit;
