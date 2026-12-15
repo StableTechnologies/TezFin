@@ -13,6 +13,7 @@ import BorrowMarketTokenTable from './BorrowMarketTokenTable';
 import SupplyMarketTokenTable from './SupplyMarketTokenTable';
 
 import { allMarketAction } from '../../reduxContent/market/actions';
+import { isRecoveryMode } from '../Constants';
 
 import { useStyles } from './style';
 
@@ -33,6 +34,15 @@ const Dashboard = () => {
 
     return (
         <Grid container className={classes.dashboard}>
+            {isRecoveryMode() && (
+                <Grid item xs={12}>
+                    <Typography variant="body2" sx={{ mt: 2, lineHeight: 1.6 }}>
+                        <strong>Repayments and Withdrawals Only</strong><br />
+                        Repay all loans before withdrawing. If a pool has limited funds, enter a smaller amount.
+                        Each pool can process one withdrawal per block. If another withdrawal goes first, refresh and try again.
+                    </Typography>
+                </Grid>
+            )}
             <Grid item xs={12} md={6} className={classes.supplyTablePadding}>
                 <Typography className={classes.tableTitle}> Supplying </Typography>
                 <SuppliedTokenTable tableData={suppliedMarkets} />

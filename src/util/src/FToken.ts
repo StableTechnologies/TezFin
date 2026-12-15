@@ -91,6 +91,7 @@ export namespace FToken {
     // --- Balance reading ---
     export interface Balance {
         assetType: AssetType;
+        readFailed?: boolean;
         approvals?: { [address: string]: bigInt.BigInteger };
         supplyBalanceUnderlying: bigInt.BigInteger;
         supplyBalanceUsd?: bigInt.BigInteger;
@@ -146,6 +147,7 @@ export namespace FToken {
         } catch (e) {
             return {
                 assetType,
+                readFailed: true,
                 supplyBalanceUnderlying: bigInt(0),
                 loanBalanceUnderlying: bigInt(0),
                 loanPrincipal: bigInt(0),
