@@ -8,7 +8,6 @@ permissions:
   contents: read
 
 env:
-  NODE_VERSION: '22.16.0'
   PYTHON_VERSION: '3.11.11'
 
 jobs:
@@ -18,7 +17,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version-file: .nvmrc
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -32,3 +31,34 @@ jobs:
       - name: "Run tests"
         run: |
           bash contracts/tests/run_tests.sh ~/smartpy-cli/SmartPy.sh
+
+  build_and_test_javascript:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+      - name: Verify Node Pins and Audit Dependencies
+        run: |
+          cmp .nvmrc .node-version
+          for package in src/util src/ui deploy/deploy_script postdeploy; do
+            npm audit --prefix "$package" --audit-level=critical
+          done
+      - name: Build and Test Utilities
+        working-directory: src/util
+        run: |
+          npm ci --no-audit
+          npm test
+      - name: Test and Build Dashboard
+        working-directory: src/ui
+        run: |
+          npm ci --no-audit
+          npm test -- --watchAll=false --runInBand
+          DISABLE_ESLINT_PLUGIN=true CI="" npm run build
+      - name: Verify Deployment Tool Installs
+        run: |
+          npm ci --no-audit --prefix deploy/deploy_script
+          npm ci --no-audit --prefix postdeploy
+      - name: Check JSONPath Resolution and Storage Reads
+        run: node tools/check-jsonpath.cjs
