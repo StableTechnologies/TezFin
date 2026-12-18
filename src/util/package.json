@@ -1,6 +1,9 @@
 {
   "name": "tezoslendingplatformjs",
   "version": "0.0.1",
+  "engines": {
+    "node": ">=22.24.0 <23"
+  },
   "description": "Typescript util for working with the Tezos Lending Platform",
   "main": "build/index.js",
   "scripts": {
@@ -24,7 +27,7 @@
     "loglevel": "^1.7.1",
     "mocha": "^11.0.1",
     "node-fetch": "2.6.1",
-    "ts-mocha": "^10.0.0",
+    "ts-mocha": "^10.1.0",
     "typescript": "^4.4.3"
   },
   "dependencies": {
@@ -35,7 +38,10 @@
     "chai": "^4.3.6",
     "conseiljs": "5.3.0",
     "decimal.js": "^10.3.1",
-    "jsonpath-plus": "^6.0.1",
+    "jsonpath-plus": "10.4.0",
     "mathjs": "^10.5.3"
+  },
+  "overrides": {
+    "jsonpath-plus": "$jsonpath-plus"
   }
 }
