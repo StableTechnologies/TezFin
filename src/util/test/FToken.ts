@@ -6,155 +6,18 @@ import { InterestRateModel } from '../src/contracts/InterestRateModel';
 const { expect } = require('chai');
 
 
-interface APYtest {
-  args: InterestRateModelArgs;
-  desc: string;
-  expected: {
-    borrowAPY: number | string;
-    supplyAPY: number | string;
-  };
+// v1 assumes six blocks per minute and compounds once per day. Use the
+// independently specified per-block fixtures below, not the SDK rate helpers.
+// Compute ((1 + dailyRate)^365 - 1) as an exact fraction and round half up
+// once at mantissa precision, before converting to a percentage.
+function expectedApy(rate: number | string, scale: number | string): string {
+    const blocksPerDay = 6 * 60 * 24;
+    const unit = bigInt(scale.toString());
+    const dailyInterest = bigInt(rate.toString()).multiply(blocksPerDay);
+    const numerator = unit.add(dailyInterest).pow(365).subtract(unit.pow(365));
+    const denominator = unit.pow(364);
+    return numerator.add(denominator.divide(2)).divide(denominator).multiply(100).toString();
 }
-
-
-function getBorrowRateApy(args: InterestRateModelArgs): bigInt.BigInteger {
-    const _storage = getStorageInterestRateModelTest(args);
-    const ftokenStorage: FToken.Storage = _storage[0];
-    const interestRateModelStorage: InterestRateModel.Storage = _storage[1];
-
-    return FToken.getBorrowRateApy(ftokenStorage, interestRateModelStorage);
-}
-function getSupplyRateApy(args: InterestRateModelArgs): bigInt.BigInteger {
-    const _storage = getStorageInterestRateModelTest(args);
-    const ftokenStorage: FToken.Storage = _storage[0];
-    const interestRateModelStorage: InterestRateModel.Storage = _storage[1];
-
-    return FToken.getSupplyRateApy(ftokenStorage, interestRateModelStorage);
-}
-
-
-describe('APY test ', () => {
-    const tests: APYtest[] = [
-	  {
-            desc: 'Test case with 1k lent, 1 borrowed',
-            args: {
-                reserveFactorMantissa: '1000000000000000',
-                currentCash: '1000000000000000000000',
-                totalBorrows: '1000000000000000000',
-                totalReserves: '0',
-                annualPeriod: '1051920',
-                expScale: '1000000000000000000',
-                interestRateModel: {
-                    blockRate: '950642634',
-                    blockMultiplier: '46581489086',
-                    scale: '1000000000000000000'
-                }
-            },
-            expected: {
-                borrowAPY: '104895104836896000',
-                supplyAPY: '104685500520000'
-            }
-	  },
-	  {
-            desc: 'Test case with 1k lent, 10 borrowed',
-            args: {
-                reserveFactorMantissa: '1000000000000000',
-                currentCash: '1000000000000000000000',
-                totalBorrows: '10000000000000000000',
-                totalReserves: '0',
-                annualPeriod: '1051920',
-                expScale: '1000000000000000000',
-                interestRateModel: {
-                    blockRate: '950642634',
-                    blockMultiplier: '46581489086',
-                    scale: '1000000000000000000'
-                }
-            },
-            expected: {
-                borrowAPY: '148514851415232000',
-                supplyAPY: '1468973565288000'
-            }
-        },
-	  {
-            desc: 'Test case with 1k lent, 100 borrowed',
-            args: {
-                reserveFactorMantissa: '1000000000000000',
-                currentCash: '1000000000000000000000',
-                totalBorrows: '100000000000000000000',
-                totalReserves: '0',
-                annualPeriod: '1051920',
-                expScale: '1000000000000000000',
-                interestRateModel: {
-                    blockRate: '950642634',
-                    blockMultiplier: '46581489086',
-                    scale: '1000000000000000000'
-                }
-            },
-            expected: {
-                borrowAPY: '545454545299128000',
-                supplyAPY: '49537189996416000'
-            }
-        },
-	  {
-            desc: 'Test case with 1k lent, 1k borrowed',
-            args: {
-                reserveFactorMantissa: '1000000000000000',
-                currentCash: '1000000000000000000000',
-                totalBorrows: '1000000000000000000000',
-                totalReserves: '0',
-                annualPeriod: '1051920',
-                expScale: '1000000000000000000',
-                interestRateModel: {
-                    blockRate: '950642634',
-                    blockMultiplier: '46581489086',
-                    scale: '1000000000000000000'
-                }
-            },
-            expected: {
-                borrowAPY: '2549999999922984000',
-                supplyAPY: '1273724999865648000'
-            }
-        }
-
-    ];
-
-    tests.forEach((test: APYtest) => {
-        it(`-------------------------------------------------------------
-          ${test.desc}
-	  -----------Formula ----------
-	  AYPborrow = borrowRatePerBlock * (annualPeriod = ${test.args.annualPeriod}) 
-	  AYPborrow% = AYPborrow * 100
-	  -----------Formula ----------
-        
-	  The APYBorrow% calculated: ${getBorrowRateApy(test.args)}
-	  should equal expected: ${test.expected.borrowAPY}`, () => {
-            const res = getBorrowRateApy(test.args);
-            const _expected = test.expected.borrowAPY;
-            expect(res.toString()).to.equal(_expected);
-        });
-    });
-
-    tests.forEach((test: APYtest) => {
-        it(`-------------------------------------------------------------
-          ${test.desc}
-	  -----------Formula ----------
-	  APYsupply = supplyRatePerBlock * (annualPeriod = ${test.args.annualPeriod})
-	  AYPsupply% = AYPborrow * 100 
-	  -----------Formula ----------
-        
-	  The APYsupply rate calculated: ${getSupplyRateApy(test.args)}
-	  should equal expected: ${test.expected.supplyAPY}`, () => {
-            const res = getSupplyRateApy(test.args);
-            const _expected = test.expected.supplyAPY;
-            expect(res.toString()).to.equal(_expected);
-        });
-    });
-});
-
-
-
-
-
-
 
 interface InterestRateModelTest {
   args: InterestRateModelArgs;
@@ -167,7 +30,6 @@ interface InterestRateModelTest {
 
 interface InterestRateModelArgs {
   reserveFactorMantissa: number | string;
-  annualPeriod: number | string;
   currentCash: number | string;
   totalBorrows: number | string;
   totalReserves: number | string;
@@ -232,7 +94,7 @@ function getSupplyRate(args: InterestRateModelArgs): bigInt.BigInteger {
     return FToken.getSupplyRate(ftokenStorage, interestRateModelStorage);
 }
 
-describe('GetBorrowRate/GetSupplyRate', () => {
+describe('Per-Block Rates and Daily Compounding', () => {
     const tests: InterestRateModelTest[] = [
 	  {
             desc: 'Test case with 1k lent, 1 borrowed',
@@ -241,7 +103,6 @@ describe('GetBorrowRate/GetSupplyRate', () => {
                 currentCash: '1000000000000000000000',
                 totalBorrows: '1000000000000000000',
                 totalReserves: '0',
-                annualPeriod: '1051920',
                 expScale: '1000000000000000000',
                 interestRateModel: {
                     blockRate: '950642634',
@@ -261,7 +122,6 @@ describe('GetBorrowRate/GetSupplyRate', () => {
                 currentCash: '1000000000000000000000',
                 totalBorrows: '10000000000000000000',
                 totalReserves: '0',
-                annualPeriod: '1051920',
                 expScale: '1000000000000000000',
                 interestRateModel: {
                     blockRate: '950642634',
@@ -281,7 +141,6 @@ describe('GetBorrowRate/GetSupplyRate', () => {
                 currentCash: '1000000000000000000000',
                 totalBorrows: '100000000000000000000',
                 totalReserves: '0',
-                annualPeriod: '1051920',
                 expScale: '1000000000000000000',
                 interestRateModel: {
                     blockRate: '950642634',
@@ -301,7 +160,6 @@ describe('GetBorrowRate/GetSupplyRate', () => {
                 currentCash: '1000000000000000000000',
                 totalBorrows: '1000000000000000000000',
                 totalReserves: '0',
-                annualPeriod: '1051920',
                 expScale: '1000000000000000000',
                 interestRateModel: {
                     blockRate: '950642634',
@@ -317,30 +175,22 @@ describe('GetBorrowRate/GetSupplyRate', () => {
 
     ];
 
-    tests.forEach((test: InterestRateModelTest) => {
-        it(`-------------------------------------------------------------
-
-          ${test.desc}
-
-        
-	  The borrowRate calculated: ${getBorrowRate(test.args)}
-	  should equal expected: ${test.expected.borrowRate}`, () => {
-            const res = getBorrowRate(test.args);
-            const _expected = test.expected.borrowRate;
-            expect(res.toString()).to.equal(_expected);
+    tests.forEach(({ args, desc, expected }) => {
+        it(`borrow rate - ${desc}`, () => {
+            expect(getBorrowRate(args).toString()).to.equal(expected.borrowRate);
         });
-    });
-
-    tests.forEach((test: InterestRateModelTest) => {
-        it(`-------------------------------------------------------------
-
-          ${test.desc}
-
-	  The supplyRate calculated: ${getSupplyRate(test.args)}
-	  should equal expected: ${test.expected.supplyRate}`, () => {
-            const res = getSupplyRate(test.args);
-            const _expected = test.expected.supplyRate;
-            expect(res.toString()).to.equal(_expected);
+        it(`supply rate - ${desc}`, () => {
+            expect(getSupplyRate(args).toString()).to.equal(expected.supplyRate);
+        });
+        it(`borrow APY - ${desc}`, () => {
+            const [storage, model] = getStorageInterestRateModelTest(args);
+            expect(FToken.getBorrowRateApy(storage, model).toString())
+                .to.equal(expectedApy(expected.borrowRate, args.interestRateModel.scale));
+        });
+        it(`supply APY - ${desc}`, () => {
+            const [storage, model] = getStorageInterestRateModelTest(args);
+            expect(FToken.getSupplyRateApy(storage, model).toString())
+                .to.equal(expectedApy(expected.supplyRate, args.interestRateModel.scale));
         });
     });
 });

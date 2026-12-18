@@ -1,6 +1,9 @@
 {
   "name": "TezFinDeploy",
   "version": "1.0.0",
+  "engines": {
+    "node": ">=22.24.0 <23"
+  },
   "main": "deploy.js",
   "dependencies": {
     "conseiljs": "5.3.0",
@@ -12,5 +15,9 @@
   "devDependencies": {},
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "overrides": {
+    "conseiljs": "$conseiljs",
+    "jsonpath-plus": "10.4.0"
   }
 }
