@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "engines": {
-    "node": "22.x"
+    "node": ">=22.24.0 <23"
   },
   "dependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
@@ -140,6 +140,9 @@
     },
     "query-string": {
       "decode-uri-component": "0.5.1"
+    },
+    "sockjs@0.3.24": {
+      "websocket-driver": "0.8.3"
     }
   }
 }
