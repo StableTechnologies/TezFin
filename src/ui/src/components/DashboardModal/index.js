@@ -27,21 +27,6 @@ import { useStyles } from './style';
 import LightTooltip from '../Tooltip/LightTooltip';
 import { isRecoveryMode } from '../Constants';
 
-const sanitizeInput = (input) => {
-    let val = input.replace(/[^0-9.]/g, '');
-    if (val === '.') {
-        val = '0.';
-    }
-    if (val === '') {
-        return '';
-    }
-    const num = new BigNumber(val);
-    if (num.isNaN()) {
-        return '';
-    }
-    return val;
-};
-
 const DashboardModal = (props) => {
     const classes = useStyles();
 
@@ -92,9 +77,20 @@ const DashboardModal = (props) => {
     const recoveryMode = isRecoveryMode() || Object.values(markets).some((market) => market.currentPrice === null);
 
     const tezBalance = decimalify(underlyingBalances?.XTZ, decimals.XTZ);
-    const isDisabled = !(tokenValue > 0 && address) || disabled;
+    const precision = decimals[tokenDetails.title];
+    const invalidAmount = (tokenValue.split('.')[1] || '').length > precision;
+    const isDisabled = invalidAmount || !(tokenValue > 0 && address) || disabled;
+
+    // Keep the displayed amount and the operation in sync, including after a manual edit.
+    const changeAmount = (input) => {
+        const value = String(input ?? '').replace(/^\./, '0.');
+        const valid = /^\d+(\.\d*)?$/.test(value);
+        setTokenValue(valid ? value : '');
+        setAmount(valid && (value.split('.')[1] || '').length <= precision ? undecimalify(value, precision) : '');
+    };
 
     const handleTabChange = (event, newValue) => {
+        changeAmount('');
         setTabValue(newValue);
     };
 
@@ -182,8 +178,7 @@ const DashboardModal = (props) => {
                                 onBlur={(e) => {
                                     e.target.placeholder = '0';
                                 }}
-                                onInput={(e) => setTokenValue(sanitizeInput(e.target.value))}
-                                onChange={(e) => setAmount(undecimalify(sanitizeInput(e.target.value), decimals[tokenDetails.title]))}
+                                onChange={(e) => changeAmount(e.target.value)}
                                 value={tokenValue}
                                 inputProps={{
                                     className: classes.inputText,
@@ -194,7 +189,7 @@ const DashboardModal = (props) => {
                             />
                             <Button
                                 className={classes.inputBtn}
-                                onClick={() => setTokenValue(useMaxAmount)}
+                                onClick={() => changeAmount(useMaxAmount)}
                                 disabled={!address && true}
                                 disableRipple
                             >
@@ -517,7 +512,9 @@ const DashboardModal = (props) => {
                                             {tabValue === 'one' && buttonOne}
                                             {tabValue === 'two' && buttonTwo}
                                         </Button>
-                                        <Typography className={classes.warningText}>{errorText}</Typography>
+                                        <Typography className={classes.warningText}>
+                                            {invalidAmount ? `Enter up to ${precision} decimal places.` : errorText}
+                                        </Typography>
                                     </>
                                 )}
                             </>

@@ -159,6 +159,31 @@ test('withdraw validation tolerates the empty initial amount and limit under Big
     }
 });
 
+test.each([
+    ['missing balance', undefined, true],
+    ['failed balance read', { loanPrincipal: bigInt(0), readFailed: true }, true],
+    ['outstanding debt', { loanPrincipal: bigInt(1) }, true],
+    ['verified zero debt', { loanPrincipal: bigInt(0) }, false]
+])('unpriced withdrawals check every configured market for %s', (_, otherBalance, blocked) => {
+    const { allMarketAction } = jest.requireActual('./reduxContent/market/actions');
+    const { useWithdrawErrorText } = jest.requireActual('./util/modalHooks');
+    jest.spyOn(TezosLendingPlatform, 'getSuppliedMarkets').mockReturnValue({});
+    jest.spyOn(TezosLendingPlatform, 'getBorrowedMarkets').mockReturnValue({});
+    const dispatch = jest.fn();
+    allMarketAction({ marketBalances: { XTZ: { loanPrincipal: bigInt(0) }, USDT: otherBalance } }, marketsFixture(false, true))(dispatch);
+    const details = dispatch.mock.calls[0][0].payload.find((token) => token.assetType === 'XTZ');
+    const Probe = ({ paused }) => {
+        const { errorText, disabled } = useWithdrawErrorText('1', '2', { ...details, redeemPaused: paused });
+        return <button type="button" disabled={disabled}>{errorText || 'Withdraw'}</button>;
+    };
+    const { rerender } = render(<Provider store={store}><Probe paused={false} /></Provider>);
+    expect(screen.getByRole('button').disabled).toBe(blocked);
+    expect(screen.getByRole('button')).toHaveTextContent(blocked ? /verified zero debt/ : /Withdraw/);
+    rerender(<Provider store={store}><Probe paused /></Provider>);
+    expect(screen.getByRole('button')).toBeDisabled();
+    expect(screen.getByRole('button')).toHaveTextContent(/temporarily disabled/);
+});
+
 test('borrow validation uses market cash, not fToken supply minus underlying debt', () => {
     const { useBorrowErrorText } = jest.requireActual('./util/modalHooks');
     store.dispatch({

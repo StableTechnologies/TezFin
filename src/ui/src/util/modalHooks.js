@@ -6,6 +6,7 @@ import { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 
 import { decimalify } from './index';
+import { isRecoveryMode } from '../components/Constants';
 
 const toBigNumberInput = (value) => {
     if (value === '' || value === null || value === undefined) {
@@ -128,11 +129,12 @@ export const useBorrowErrorText = (tokenValue, borrowLimit, tokenDetails) => {
  */
 export const useWithdrawErrorText = (tokenValue, limit, tokenDetails) => {
     const text = 'Withdraw';
-    const [errorText, setErrorText] = useState('');
-    const [disabled, setDisabled] = useState(false);
 
     const { supplying, collateralized } = useSelector((state) => state.supplyComposition.supplyComposition);
     const { borrowing } = useSelector((state) => state.borrowComposition.borrowComposition);
+    const { marketBalances } = useSelector((state) => state.addWallet.account);
+    const addresses = useSelector((state) => state.nodes.protocolAddresses);
+    const storage = useSelector((state) => state.market.markets[tokenDetails.assetType]?.storage);
 
     const tokenValueUsd = tokenValue
         ? bn(tokenValue).multipliedBy(bn(tokenDetails.usdPrice)).toNumber()
@@ -152,41 +154,43 @@ export const useWithdrawErrorText = (tokenValue, limit, tokenDetails) => {
         bn(tokenDetails.collateralFactor)
     ).toNumber();
 
-    useEffect(() => {
-        if (!tokenDetails.isListed || tokenDetails.redeemPaused) {
-            setDisabled(true);
-            setErrorText('Withdrawals are temporarily disabled for this market.');
-        } else if (tokenDetails.valuationAvailable === false && tokenDetails.accountHasDebt !== false) {
-            setDisabled(true);
-            setErrorText('Prices are unavailable. Only accounts with verified zero debt can withdraw without a liquidity update.');
-        } else if (bn(tokenValue).gt(bn(limit))) {
-            setDisabled(true);
-            setErrorText('You cannot withdraw an amount greater than the amount you supply.');
-        } else if ((borrowing > pendingSupplyingUsdLimit) || (tokenDetails.collateral && borrowing > pendingCollateralizedUsdLimit)) {
-            setDisabled(true);
-            setErrorText('You must repay your borrowed amounts before you can withdraw your funds.');
-        } else {
-            setErrorText('');
-            setDisabled(false);
+    const block = (message) => ({ text, errorText: message, disabled: true });
+    if (!tokenDetails.isListed || tokenDetails.redeemPaused) {
+        return block('Withdrawals are temporarily disabled for this market.');
+    }
+    if (isRecoveryMode()) {
+        // The Guard checks debt across all markets, even when the USD price is unavailable.
+        const assets = Object.keys(addresses?.fTokens || {});
+        if (!assets.length || assets.some((asset) => marketBalances?.[asset]?.loanBalanceUnderlying == null
+            || marketBalances[asset].readFailed)
+            || storage?.currentCash == null || storage.comptrollerAddress !== addresses.comptroller) {
+            return block('Could not verify all markets. Refresh before withdrawing.');
         }
-        return () => {
-            setErrorText('');
-            setDisabled(false);
-        };
-    }, [
-        tokenValue,
-        limit,
-        borrowing,
-        pendingSupplyingUsdLimit,
-        pendingCollateralizedUsdLimit,
-        tokenDetails.collateral,
-        tokenDetails.isListed,
-        tokenDetails.redeemPaused,
-        tokenDetails.valuationAvailable,
-        tokenDetails.accountHasDebt
-    ]);
-
-    return { text, errorText, disabled };
+        if (assets.some((asset) => bn(marketBalances[asset].loanBalanceUnderlying).gt(0))) {
+            return block('Repay all loans across all markets before withdrawing.');
+        }
+        const precision = decimals[tokenDetails.title];
+        const cash = bn(storage.currentCash);
+        if (bn(tokenDetails.balanceUnderlying).lt(1)) {
+            return block('This balance is below the smallest transferable unit.');
+        }
+        if (cash.lte(0)) {
+            return block('This pool has no funds available to withdraw right now.');
+        }
+        if (bn(tokenValue).shiftedBy(precision).gt(cash)) {
+            return block(`Only ${decimalify(cash, precision, precision)} ${tokenDetails.title} is available in the pool. Enter a smaller amount.`);
+        }
+    } else if (tokenDetails.valuationAvailable === false) {
+        if (tokenDetails.accountHasDebt !== false) {
+            return block('Prices are unavailable. Only accounts with verified zero debt can withdraw without a liquidity update.');
+        }
+    } else if (borrowing > pendingSupplyingUsdLimit || (tokenDetails.collateral && borrowing > pendingCollateralizedUsdLimit)) {
+        return block('You must repay your borrowed amounts before you can withdraw your funds.');
+    }
+    if (bn(tokenValue).gt(bn(limit))) {
+        return block('You cannot withdraw an amount greater than the amount you supply.');
+    }
+    return { text, errorText: '', disabled: false };
 };
 
 /**
@@ -201,7 +205,10 @@ export const useRepayErrorText = (tokenValue, limit, tokenDetails) => {
     const [disabled, setDisabled] = useState(false);
 
     useEffect(() => {
-        if (bn(tokenValue).multipliedBy(bn(10).pow(bn(decimals[tokenDetails.title].toString()))).gt(bn(tokenDetails.walletBalance))) {
+        if (isRecoveryMode() && bn(tokenValue).gt(bn(limit))) {
+            setErrorText('Enter an amount no greater than the outstanding loan.');
+            setDisabled(true);
+        } else if (bn(tokenValue).multipliedBy(bn(10).pow(bn(decimals[tokenDetails.title].toString()))).gt(bn(tokenDetails.walletBalance))) {
             setErrorText('Insufficient funds for repayment.');
             setDisabled(true);
         } else {

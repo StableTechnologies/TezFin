@@ -4,7 +4,7 @@ import {
     GET_ALL_MARKET_DATA, GET_BORROWED_MARKET_DATA, GET_MARKET_DATA, GET_SUPPLIED_MARKET_DATA, GET_MARKET_ERROR
 } from './types';
 import { formatTokenData } from '../../util';
-import { tokens } from '../../components/Constants';
+import { getAddresses, tokens } from '../../components/Constants';
 
 /**
  * This function is used to get the market data .
@@ -38,8 +38,11 @@ export const allMarketAction = (account, markets) => (dispatch) => {
     const suppliedMarket = TezosLendingPlatform.getSuppliedMarkets(account, markets);
     const borrowedMarket = TezosLendingPlatform.getBorrowedMarkets(account, markets);
     const valuationAvailable = Object.values(markets).every((market) => market.currentPrice !== null);
-    const accountHasDebt = account.marketBalances
-        ? Object.values(account.marketBalances).some((balance) => balance.loanPrincipal.greater(0))
+    // A failed balance read carries a zero placeholder. Never use it to prove zero debt.
+    const assets = Object.keys(getAddresses()?.fTokens || {});
+    const balances = assets.map((asset) => account.marketBalances?.[asset]);
+    const accountHasDebt = balances.length && balances.every((balance) => balance?.loanPrincipal != null && !balance.readFailed)
+        ? balances.some((balance) => balance.loanPrincipal.greater(0))
         : undefined;
 
     const formattedTokens = marketTokens.map((token) => {
