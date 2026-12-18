@@ -15,6 +15,10 @@ The platform consists of the following contracts
 
 For the detailed description please refer to the [wiki pages](https://github.com/RSerhii/TezFin/wiki).
 
+## Build Environment
+
+Run `nvm use` at the repository root before installing packages. Local builds, CI and Render use Node.js 22.24.0. Keep `.nvmrc`, `.node-version` and Render’s `NODE_VERSION` in sync. Build `src/util` first because the dashboard and post-deployment tools link to it.
+
 ## Project Structure
 
 These contracts use the legacy SmartPy CLI and syntax. Install the pinned,
@@ -24,7 +28,7 @@ checksum-verified SmartPy 0.16.0 runtime from the project root:
 tools/install-smartpy.sh
 ```
 
-CI uses Node 22.16.0 and Python 3.11.11. The installer uses the checked-in
+CI uses Node 22.24.0 and Python 3.11.11. The installer uses the checked-in
 `tools/smartpy/package-lock.json` for its JavaScript runtime dependencies and
 checks the compiler version. SmartPy 0.16.0 defaults to the Kathmandu protocol,
 also selected explicitly by `deploy/shell_scripts/deploy_all_contracts.sh`.
