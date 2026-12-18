@@ -8,6 +8,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import Grid from '@mui/material/Grid';
 import Popover from '@mui/material/Popover';
 import Button from '@mui/material/Button';
+import Alert from '@mui/material/Alert';
 
 import AppBar from '@mui/material/AppBar';
 import useScrollTrigger from '@mui/material/useScrollTrigger';
@@ -27,14 +28,16 @@ const Nav = () => {
     const trigger = useScrollTrigger({ disableHysteresis: true, threshold: 0 });
     const [tezAccount, setTezAccount] = useState('');
     const [openPopover, setPopover] = useState(null);
+    const [walletError, setWalletError] = useState('');
 
     const { address } = useSelector((state) => state.addWallet.account);
 
     const addWallet = async () => {
+        setWalletError('');
         try {
             await getWallet();
         } catch (error) {
-            // Beacon displays rejection/cancellation errors; allow a fresh attempt.
+            setWalletError(error.message);
         }
     };
 
@@ -111,6 +114,7 @@ const Nav = () => {
                     </Popover>
                 </Grid>
             </Grid>
+            {walletError && <Alert severity="error" onClose={() => setWalletError('')}>{walletError}</Alert>}
         </AppBar>
     );
 };

@@ -7,6 +7,7 @@ build
 .test/
 .tests/
 TezFinBuild/compiled_contracts/
+TezFinBuild/l2_runs/
 /.idea/
 e2e/compiled_contracts
 data.csv

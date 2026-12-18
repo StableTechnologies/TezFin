@@ -74,7 +74,7 @@ const BasicSwitch = forwardRef((props, ref) => {
 // Switch component
 export default function Switch(props) {
     const { data } = props;
-    const recoveryMode = isRecoveryMode();
+    const recoveryMode = isRecoveryMode() || data.valuationAvailable === false || Number(data.collateralFactor) === 0;
 
     return (
         <div

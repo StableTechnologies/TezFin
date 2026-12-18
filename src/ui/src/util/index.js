@@ -3,17 +3,14 @@ import { BeaconWallet } from '@taquito/beacon-wallet';
 import BigNumber from 'bignumber.js';
 import bigInt from 'big-integer';
 import createWalletSession from './walletSession';
+import {
+    getNetworkConfig, getBeaconNetwork, assertConfiguredNetwork, isEtherlinkProfile
+} from '../networkConfig';
 
-// eslint-disable-next-line import/no-dynamic-require
-const config = require(`../library/${process.env.REACT_APP_ENV || 'mainnet'}-network-config.json`);
+const config = getNetworkConfig();
 
 const Tezos = new TezosToolkit(config.infra.tezosNode);
-// Temple Wallet doesn't support tezosx-previewnet natively — use 'custom' network type.
-// For mainnet/shadownet omit rpcUrl: some mobile wallets (e.g. Kukai iOS) treat a custom
-// rpcUrl as a different network and reject the permission request.
-const beaconNetwork = config.infra.network === 'tezosx-previewnet'
-    ? { type: 'custom', rpcUrl: config.infra.tezosNode, name: 'TezosX Previewnet' }
-    : { type: config.infra.network };
+const beaconNetwork = getBeaconNetwork(config);
 const wallet = new BeaconWallet({ name: config.dappName, network: beaconNetwork });
 Tezos.setWalletProvider(wallet);
 const walletSession = createWalletSession(wallet.client, beaconNetwork);
@@ -27,6 +24,7 @@ export const assertWalletSession = walletSession.assertCurrent;
 const createBatch = (operations, session) => {
     const provider = Object.create(wallet);
     provider.sendOperations = async (params) => {
+        await assertConfiguredNetwork(config);
         await walletSession.assertCurrent(session);
         return wallet.sendOperations(params);
     };
@@ -51,6 +49,7 @@ export const shorten = (first, last, str) => `${str.substring(0, first)}...${str
  * @returns clients
  */
 export const getWallet = async () => {
+    await assertConfiguredNetwork(config);
     await wallet.requestPermissions();
     const { address } = await walletSession.capture();
     return { address };
@@ -70,7 +69,10 @@ export const deactivateAccount = async () => {
  *
  * @returns address
  */
-export const getActiveAccount = () => walletSession.getAddress();
+export const getActiveAccount = async () => {
+    await assertConfiguredNetwork(config);
+    return walletSession.getAddress();
+};
 
 /**
  * Estimates a batch of operations and returns the batch ready to send.
@@ -82,6 +84,10 @@ export const getActiveAccount = () => walletSession.getAddress();
 export const evaluateTransaction = async (operations, expectedAddress) => {
     try {
         const session = await walletSession.capture(expectedAddress);
+        if (operations.some((operation) => operation.source !== undefined && operation.source !== session.address)) {
+            throw new Error('Operation source does not match the connected Tezos wallet account. Rebuild the transaction for the current account.');
+        }
+        await assertConfiguredNetwork(config);
         // On previewnet estimation is unreliable — let the wallet estimate
         if (config.infra.network === 'tezosx-previewnet') {
             const batch = createBatch(operations.map((op) => ({ ...op, kind: OpKind.TRANSACTION })), session);
@@ -89,7 +95,7 @@ export const evaluateTransaction = async (operations, expectedAddress) => {
             return { opGroup: batch };
         }
         // estimate each operation to get gas/storage/fee limits
-        const paramsWithKind = operations.map((op) => ({ ...op, kind: OpKind.TRANSACTION }));
+        const paramsWithKind = operations.map((op) => ({ ...op, source: session.address, kind: OpKind.TRANSACTION }));
         const estimates = await Tezos.estimate.batch(paramsWithKind);
         // apply estimates to operations
         const estimatedOps = operations.map((op, i) => ({
@@ -137,6 +143,18 @@ export const confirmTransaction = async (batch) => {
 export const verifyTransaction = async (op) => {
     try {
         const confirm = await op.confirmation(1);
+        if (isEtherlinkProfile(config.infra.network)) {
+            if (!confirm?.completed) { throw new Error('The operation has not been confirmed on-chain.'); }
+            const results = await op.operationResults();
+            if (!Array.isArray(results) || results.length === 0) { throw new Error('Operation receipt is unavailable.'); }
+            results.forEach((content) => {
+                const result = content.metadata?.operation_result;
+                const internal = content.metadata?.internal_operation_results || [];
+                if (result?.status !== 'applied' || internal.some((entry) => entry.result?.status !== 'applied')) {
+                    throw new Error(`Operation did not apply: ${JSON.stringify(content.metadata)}`);
+                }
+            });
+        }
         return { confirm };
     } catch (error) {
         return { error };
@@ -229,6 +247,9 @@ export const nFormatter = (num, formatDecimals = 4) => {
 };
 
 export const getExplorerLink = () => {
+    if (config.explorer) {
+        return config.explorer;
+    }
     switch (config.infra.network) {
     case 'mainnet':
         return 'https://tzkt.io';
@@ -237,6 +258,6 @@ export const getExplorerLink = () => {
     case 'tezosx-previewnet':
         return 'https://previewnet.tezosx.tzkt.io';
     default:
-        return 'https://tzkt.io';
+        throw new Error(`No explorer configured for network: ${config.infra.network}`);
     }
 };

@@ -29,9 +29,9 @@ const ErrorModal = (props) => {
             gifSrc={errorGif}
             tokenText={
                 <>
-                    {(errType === 'error' && error) && (error.description || `could not ${tokenText} ${token} token`)}
-                    {(errType === 'confirmError') && 'Could not confirm transaction completion on chain.'}
-                    {(errType === 'evaluationError') && 'Could not construct operation.'}
+                    {(errType === 'error' && error) && (error.description || error.message || `could not ${tokenText} ${token} token`)}
+                    {(errType === 'confirmError') && (error?.message || 'Could not confirm transaction completion on chain.')}
+                    {(errType === 'evaluationError') && (error?.message || 'Could not construct operation.')}
                 </>
             }
             button={

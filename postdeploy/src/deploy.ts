@@ -5,6 +5,7 @@ import { KeyStore, MultiAssetTokenHelper, Signer, TezosConseilClient, TezosConst
 import BigNumber from "bignumber.js"
 import log from 'loglevel';
 import { statOperation } from './util';
+import { assertLegacyPostdeployNetwork } from './network';
 
 export async function postDeploy(keystore: KeyStore, signer: Signer, protocolAddresses: ProtocolAddresses) {
     for (const asset of config.supportMarket)
@@ -14,6 +15,7 @@ export async function postDeploy(keystore: KeyStore, signer: Signer, protocolAdd
 }
 
 export async function mintFakeTokens(keystore: KeyStore, signer: Signer, protocolAddresses: ProtocolAddresses, address: string){
+    await assertLegacyPostdeployNetwork(config.tezosNode);
     let ops: Transaction[] = []
     for (const asset of config.tokenMint){
         const res = tokenMint(asset, keystore!, signer!, protocolAddresses!, address, config.mintAmounts[asset]);
@@ -187,6 +189,7 @@ async function unpauseMarkets(asset: AssetType, keystore: KeyStore, signer: Sign
 }
 
 async function sendGovernanceOperation(operation: any, keystore: KeyStore, signer: Signer): Promise<string> {
+    await assertLegacyPostdeployNetwork(config.tezosNode);
     const nodeResult = await TezosNodeWriter.sendContractInvocationOperation(
         config.tezosNode,
         signer,
@@ -204,6 +207,7 @@ async function sendGovernanceOperation(operation: any, keystore: KeyStore, signe
 }
 
 async function SetPrice(asset: AssetType, price: number, priceOracleAddress: string, server: string, signer: Signer, keystore: KeyStore, fee: number, gas: number = 200_000, freight: number = 20_000): Promise<string> {
+    await assertLegacyPostdeployNetwork(server);
     const entrypoint = 'setPrice';
     const parameters = `{"prim": "Pair", "args": [{"string": "${asset}"}, {"int": "${price}"}]} `;
     const nodeResult = await TezosNodeWriter.sendContractInvocationOperation(server, signer, keystore, priceOracleAddress, 0, fee, freight, gas, entrypoint, parameters, TezosParameterFormat.Micheline);

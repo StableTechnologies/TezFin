@@ -64,6 +64,8 @@ COMPILE_TARGETS = {
     'CompileGovernance.py': ('Governance', []),
     'CompileTezFinOracle.py': ('TezFinOracle', []),
     'CompileComptroller.py': ('Comptroller', ['--erase-comments', '--erase-var-annots', '--initial-cast']),
+    'CompileCERC20.py': ('CERC20', []),
+    'CompileERC20NacHelper.py': ('ERC20NacHelper', []),
 }
 
 
@@ -139,14 +141,27 @@ def main():
 
     tmpDir = tempfile.mkdtemp(prefix='tezfin_size_check_')
     try:
+        erc20Manifest = os.path.join(tmpDir, 'erc20-manifest.json')
+        placeholder = 'KT1ENe4jbDE1QVG1euryp23GsAeWuEwJutQX'
+        with open(erc20Manifest, 'w', encoding='utf-8') as destination:
+            json.dump({
+                'networkProfile': 'etherlink-shadownet', 'chainId': 'NetXtLrzvQDobza',
+                'Governance': placeholder, 'Comptroller': placeholder, 'ERC20NacHelper': placeholder,
+                'ERC20Market': {
+                    'underlying': '0xcaF86109F34d74DE0e554FD5E652C412517374fb',
+                    'interestRateModel': placeholder, 'initialExchangeRateMantissa': str(10 ** 18),
+                    'name': 'TezFin interest-bearing test USDt', 'symbol': 'fUSDt', 'decimals': '6',
+                },
+            }, destination)
         failures = []
         checkedAny = False
         for fileName, (contractName, extraFlags) in COMPILE_TARGETS.items():
             targetPath = os.path.join(REPO_ROOT, 'deploy', 'compile_targets', fileName)
+            compileOutput = os.path.join(tmpDir, contractName)
             result = subprocess.run(
-                [smartpy, 'compile', targetPath, tmpDir, '--purge', '--protocol', 'kathmandu', *extraFlags],
+                [smartpy, 'compile', targetPath, compileOutput, '--purge', '--protocol', 'kathmandu', *extraFlags],
                 cwd=REPO_ROOT,
-                env={**os.environ, 'DEPLOY_MANIFEST': PLACEHOLDER_MANIFEST},
+                env={**os.environ, 'DEPLOY_MANIFEST': erc20Manifest if contractName == 'CERC20' else PLACEHOLDER_MANIFEST},
                 capture_output=True,
                 text=True,
             )
@@ -157,7 +172,7 @@ def main():
                 )
                 continue
 
-            contractDir = os.path.join(tmpDir, contractName)
+            contractDir = os.path.join(compileOutput, contractName)
             if not os.path.isdir(contractDir):
                 failures.append(f'{contractName}: compile succeeded but expected output dir {contractDir} is missing')
                 continue

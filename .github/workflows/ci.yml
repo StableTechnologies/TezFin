@@ -38,13 +38,16 @@ jobs:
       - name: "Check per-market IRM wiring"
         run: |
           python3 deploy/compile_targets/tests/test_irm_wiring.py
-      - name: "Install deploy script dependencies (needed by test_deploy_pipeline_wiring.py, which requires deploy_script/util.js, and by test_operation_size.py, which forges originations with @taquito/local-forging)"
+      - name: "Install deploy script dependencies (needed by test_operation_size.py to forge originations with @taquito/local-forging)"
         working-directory: deploy/deploy_script
         run: |
           npm ci
       - name: "Check deploy pipeline wiring (compile targets, IRM config source, manifest path parity)"
         run: |
           python3 deploy/compile_targets/tests/test_deploy_pipeline_wiring.py
+      - name: "Compile full Etherlink deployments and verify SDK configuration payloads"
+        run: |
+          python3 deploy/compile_targets/tests/test_full_protocol_compile.py ~/smartpy-cli/SmartPy.sh
       - name: "Check mainnet governance payload"
         run: |
           python3 deploy/compile_targets/tests/test_mainnet_governance_payload.py

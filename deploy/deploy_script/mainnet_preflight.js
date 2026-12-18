@@ -1,4 +1,5 @@
 const { config, createTezosClient, resolveDeployResultPath } = require('./util.js');
+const { checkNetworkExpectation } = require('./network_profiles.js');
 
 const fs = require('fs');
 
@@ -69,6 +70,7 @@ function findMissingCanonicalKeys(deployResult) {
 
 async function mainnetPreflight(deployResultPath) {
     const { tezos, chainId } = await createTezosClient();
+    checkNetworkExpectation('mainnet', config.networkProfile, chainId, config.tezosNode);
     const deployResult = readDeployResult(deployResultPath);
 
     const missing = findMissingCanonicalKeys(deployResult);

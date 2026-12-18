@@ -789,10 +789,14 @@ class Comptroller(CMPTInterface.ComptrollerInterface, Exponential.Exponential, O
         sp.set_type(params, sp.TRecord(cToken=sp.TAddress, minPrice=sp.TNat,
                                       maxPrice=sp.TNat, maxChangeBps=sp.TNat))
         self.verifyAdministrator()
+        self.verifyPriceChangeLimit(params.maxChangeBps)
         destination = sp.contract(OracleInterface.TPriceBounds,
                                   self.data.oracleAddress,
                                   "configurePriceBounds").open_some()
         sp.transfer(params, sp.mutez(0), destination)
+
+    def verifyPriceChangeLimit(self, limit):
+        pass
 
     """
         Sets the closeFactor used when liquidating borrows
@@ -964,3 +968,103 @@ class Comptroller(CMPTInterface.ComptrollerInterface, Exponential.Exponential, O
                 is_new.value = False
         
         return is_new.value
+
+
+class EtherlinkComptroller(Comptroller):
+    def __init__(self, *args, **kwargs):
+        Comptroller.__init__(self, *args, **kwargs,
+                             seizeEligible=sp.map(tkey=sp.TAddress, tvalue=sp.TBool))
+
+    def verifyPriceChangeLimit(self, limit):
+        sp.verify(limit > 0, "PRICE_CHANGE_LIMIT_REQUIRED")
+
+    @sp.entry_point
+    def reanchorPrice(self, params):
+        sp.set_type(params, CMPTInterface.TPriceReanchor)
+        sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
+        self.verifyAdministrator()
+        self.verifyMarketListed(params.cToken)
+        market = self.data.markets[params.cToken]
+        price = sp.compute(sp.view("getValidatedPrice", self.data.oracleAddress, sp.record(
+            comptroller=sp.self_address, cToken=params.cToken, requestedAsset=market.name + "-USD",
+            previousPrice=sp.nat(0), previousTimestamp=sp.timestamp(0)),
+            t=sp.TPair(sp.TTimestamp, sp.TNat)).open_some("INVALID_ORACLE_PRICE"))
+        sp.verify((sp.snd(price) == params.expectedPrice) &
+                  (sp.fst(price) >= market.priceTimestamp), "REANCHOR_PRICE_MISMATCH")
+        self.data.markets[params.cToken].price = self.makeExp(sp.snd(price) * market.priceExp)
+        self.data.markets[params.cToken].priceTimestamp = sp.fst(price)
+        self.data.markets[params.cToken].updateLevel = sp.level
+
+    @sp.entry_point
+    def liquidateBorrowAllowed(self, params):
+        sp.set_type(params, CMPTInterface.TLiquidateBorrowAllowed)
+        sp.failwith("USE_LIQUIDATION_VIEW")
+
+    @sp.onchain_view()
+    def liquidationAllowed(self, params):
+        sp.set_type(params, CMPTInterface.TLiquidateBorrowAllowed)
+        self.verifyMarketListed(params.cTokenBorrowed)
+        self.verifyMarketListed(params.cTokenCollateral)
+        sp.verify(~self.data.markets[params.cTokenBorrowed].liquidatePaused &
+                  ~self.data.markets[params.cTokenCollateral].liquidatePaused, EC.CMPT_LIQUIDATE_PAUSED)
+        sp.verify(self.data.seizeEligible.get(params.cTokenCollateral, default_value=False),
+                  "CMPT_COLLATERAL_NOT_SEIZE_ELIGIBLE")
+        pledged = self.data.collaterals.get(params.borrower, default_value=sp.set(t=sp.TAddress))
+        sp.verify(pledged.contains(params.cTokenCollateral), "CMPT_COLLATERAL_NOT_PLEDGED")
+        sp.verify(self.getAccountLiquidityInternal(params.borrower) < 0, EC.CMPT_INSUFFICIENT_SHORTFALL)
+        borrowBalance = sp.fst(sp.view("borrowBalanceStoredView", params.cTokenBorrowed, params.borrower,
+                                      t=sp.TPair(sp.TNat, sp.TNat)).open_some("INVALID ACCOUNT BORROW BALANCE VIEW"))
+        maxClose = self.mulScalarTruncate(self.makeExp(self.data.closeFactorMantissa), borrowBalance)
+        sp.result((maxClose >= params.repayAmount) & (borrowBalance >= params.repayAmount))
+
+    @sp.onchain_view()
+    def seizeAllowed(self, params):
+        sp.set_type(params, sp.TRecord(cTokenCollateral=sp.TAddress, cTokenBorrowed=sp.TAddress))
+        eligible = self.data.markets.contains(params.cTokenBorrowed) & \
+            self.data.markets[params.cTokenBorrowed].isListed & \
+            self.data.markets.contains(params.cTokenCollateral) & \
+            self.data.markets[params.cTokenCollateral].isListed & \
+            self.data.seizeEligible.get(params.cTokenCollateral, default_value=False)
+        allowed = sp.local("allowed", False)
+        with sp.if_(eligible):
+            borrowController = sp.view("comptroller", params.cTokenBorrowed, sp.unit, t=sp.TAddress)
+            collateralController = sp.view("comptroller", params.cTokenCollateral, sp.unit, t=sp.TAddress)
+            with sp.if_(borrowController.is_some() & collateralController.is_some()):
+                allowed.value = borrowController.open_some() == collateralController.open_some()
+        sp.result(allowed.value)
+
+    @sp.entry_point
+    def setCollateralFactor(self, params):
+        sp.set_type(params, sp.TRecord(cToken=sp.TAddress, newCollateralFactor=sp.TNat))
+        sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
+        self.verifyAdministrator()
+        self.verifyMarketListed(params.cToken)
+        sp.verify(params.newCollateralFactor <= self.data.expScale, EC.CMPT_INVALID_COLLATERAL_FACTOR)
+        sp.verify((params.newCollateralFactor == 0) | self.data.seizeEligible.get(params.cToken, default_value=False),
+                  "CMPT_COLLATERAL_NOT_SEIZE_ELIGIBLE")
+        self.data.markets[params.cToken].collateralFactor.mantissa = params.newCollateralFactor
+
+    @sp.entry_point
+    def supportMarket(self, params):
+        sp.set_type(params, sp.TRecord(cToken=sp.TAddress, name=sp.TString, priceExp=sp.TNat))
+        sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
+        self.verifyAdministrator()
+        self.verifyMarketNotListed(params.cToken)
+        sp.verify(params.priceExp > 0, "INVALID_PRICE_EXP")
+        self.data.markets[params.cToken] = sp.record(
+            isListed=True, collateralFactor=self.makeExp(sp.nat(0)),
+            mintPaused=True, borrowPaused=True, redeemPaused=True, liquidatePaused=True,
+            supplyCap=sp.nat(0), borrowCap=sp.nat(0), name=params.name, price=self.makeExp(sp.nat(0)),
+            priceExp=params.priceExp, updateLevel=sp.nat(0), priceTimestamp=sp.timestamp(0))
+        self.data.seizeEligible[params.cToken] = False
+        self.data.marketNameToAddress[params.name + "-USD"] = params.cToken
+
+    @sp.entry_point
+    def setSeizeEligibility(self, params):
+        sp.set_type(params, sp.TRecord(cToken=sp.TAddress, state=sp.TBool))
+        sp.verify(sp.amount == sp.mutez(0), "TEZ_TRANSFERED")
+        self.verifyAdministrator()
+        self.verifyMarketListed(params.cToken)
+        sp.verify(params.state | (self.data.markets[params.cToken].collateralFactor.mantissa == 0),
+                  "CMPT_COLLATERAL_FACTOR_NOT_ZERO")
+        self.data.seizeEligible[params.cToken] = params.state

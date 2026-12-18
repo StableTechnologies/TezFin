@@ -14,6 +14,13 @@ import { decimalify } from './index';
  */
 export const supplyingMaxAction = (tabValue, tokenDetails, setMaxAmount) => {
     if (tabValue === 'one') {
+        if (tokenDetails.supplyCap !== undefined) {
+            const wallet = new BigNumber(tokenDetails.walletBalance || 0);
+            const available = tokenDetails.assetType === 'XTZ' ? wallet.minus(100000) : wallet;
+            const remaining = new BigNumber(tokenDetails.supplyCap).minus(tokenDetails.suppliedUnderlying || 0);
+            setMaxAmount(BigNumber.maximum(0, BigNumber.minimum(available, remaining)).shiftedBy(-decimals[tokenDetails.title]).toFixed());
+            return;
+        }
         if (tokenDetails.title.toLowerCase() === 'xtz'.toLowerCase()) {
             decimalify(tokenDetails.walletBalance, decimals[tokenDetails.title]) > 0.1
                 ? setMaxAmount(
@@ -55,6 +62,10 @@ export const supplyingMaxAction = (tabValue, tokenDetails, setMaxAmount) => {
  */
 export const borrowingMaxAction = (tabValue, tokenDetails, borrowLimit, setMaxAmount) => {
     if (tabValue === 'one') {
+        if (tokenDetails.valuationAvailable === false) {
+            setMaxAmount(0);
+            return;
+        }
         const limit = Number(
             new BigNumber(borrowLimit)
                 .dividedBy(new BigNumber(tokenDetails.usdPrice))
@@ -85,6 +96,10 @@ export const borrowingMaxAction = (tabValue, tokenDetails, borrowLimit, setMaxAm
  */
 export const marketsMaxAction = (tabValue, tokenDetails, borrowLimit, setMaxAmount) => {
     if (tabValue === 'one') {
+        if (tokenDetails.supplyCap !== undefined) {
+            supplyingMaxAction(tabValue, tokenDetails, setMaxAmount);
+            return;
+        }
         if (tokenDetails.title.toLowerCase() === 'xtz'.toLowerCase()) {
             decimalify(tokenDetails.walletBalance, decimals[tokenDetails.title]) > 0.1
                 ? setMaxAmount(
@@ -106,6 +121,10 @@ export const marketsMaxAction = (tabValue, tokenDetails, borrowLimit, setMaxAmou
         }
     }
     if (tabValue === 'two') {
+        if (tokenDetails.valuationAvailable === false) {
+            setMaxAmount(0);
+            return;
+        }
         const limit = Number(
             new BigNumber(borrowLimit)
                 .dividedBy(new BigNumber(tokenDetails.usdPrice))

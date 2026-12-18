@@ -24,7 +24,7 @@ import BorrowModal from '../BorrowModal';
 
 import { useStyles } from './style';
 import LightTooltip from '../Tooltip/LightTooltip';
-import { isRecoveryMode } from '../Constants';
+import { isRecoveryMode, isDeploymentConfigured } from '../Constants';
 
 const BorrowedTokenTable = (props) => {
     const classes = useStyles();
@@ -89,14 +89,16 @@ const BorrowedTokenTable = (props) => {
                 <TableBody>
                     {borrowedData.length === 0 && (
                         <>
-                            {loading ? (
+                            {loading && isDeploymentConfigured() ? (
                                 <TableSkeleton cell={4} />
                             ) : (
                                 <TableRow>
                                     <TableCell colSpan={4} className={classes.emptyStateText}>
-                                        {address
-                                            ? 'You are not borrowing assets at this time.'
-                                            : 'You are not connected to a wallet at this time.'}
+                                        {!isDeploymentConfigured()
+                                            ? 'Borrow data is not available until L2 contracts are configured.'
+                                            : address
+                                                ? 'You are not borrowing assets at this time.'
+                                                : 'You are not connected to a wallet at this time.'}
                                     </TableCell>
                                 </TableRow>
                             )}
@@ -139,7 +141,7 @@ const BorrowedTokenTable = (props) => {
                                                 ).replace(/\.?0+$/, '')} ${data.title}`}
                                             </Typography>
                                             <Typography className={classes.tooltipSecondaryText}>
-                                                {recoveryMode
+                                                {recoveryMode || data.priceAvailable === false
                                                     ? 'Unavailable'
                                                     : <>{'$'}{data.balanceUnderlying > 0
                                                         ? nFormatter(
@@ -176,7 +178,7 @@ const BorrowedTokenTable = (props) => {
                                     </LightTooltip>
                                     <br />
                                     <span className={classes.faintFont}>
-                                        {recoveryMode ? 'Unavailable' : <>{'$'}{nFormatter(
+                                        {recoveryMode || data.priceAvailable === false ? 'Unavailable' : <>{'$'}{nFormatter(
                                             decimalify(
                                                 (data.outstandingLoan * data.usdPrice).toString(),
                                                 decimals[data.title],

@@ -1,5 +1,8 @@
+const ADDRESS_A = 'tz1XTWbfhyWK9xmPAa6TyQUSv437JFgZDzgA';
+const ADDRESS_B = 'tz1MCGdC9qYbSjtWEbup9i17WkohvzwCm2HV';
+const originalFetch = global.fetch;
 const mockAccount = {
-    address: 'account-a', accountIdentifier: 'account-a-mainnet', senderId: 'wallet-a', network: { type: 'mainnet' }
+    address: ADDRESS_A, accountIdentifier: `${ADDRESS_A}-mainnet`, senderId: 'wallet-a', network: { type: 'mainnet' }
 };
 let mockActive;
 let mockEvent;
@@ -47,14 +50,15 @@ beforeEach(() => {
     mockConfirmation.mockResolvedValue('confirmed');
     mockToolkit.estimate.batch.mockImplementation(async () => [{ gasLimit: 123, storageLimit: 456, suggestedFeeMutez: 789 }]);
     mockWallet.requestPermissions.mockResolvedValue(undefined);
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => 'NetXtLrzvQDobza' }));
 });
-afterEach(() => { delete process.env.REACT_APP_ENV; });
+afterEach(() => { delete process.env.REACT_APP_ENV; global.fetch = originalFetch; });
 
 test.each(['mainnet', 'shadownet'])('%s permissions omit a custom RPC for mobile wallets', async (type) => {
     const app = load(type);
     mockActive.network = { type };
     expect(mockWalletConstructor.mock.calls[0][0].network).toEqual({ type });
-    await expect(app.getWallet()).resolves.toEqual({ address: 'account-a' });
+    await expect(app.getWallet()).resolves.toEqual({ address: ADDRESS_A });
     expect(mockWallet.requestPermissions).toHaveBeenCalledWith();
 });
 
@@ -64,17 +68,17 @@ test('Previewnet uses its named custom network and preserves the estimation bypa
     expect(network).toMatchObject({ type: 'custom', name: 'TezosX Previewnet' });
     expect(network.rpcUrl).toMatch(/^https:/);
     mockActive.network = network;
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
     expect(opGroup).toBeDefined();
     expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
-    expect(mockToolkit.wallet.batch).toHaveBeenCalledWith([{ ...operations[0], kind: 'transaction', source: 'account-a' }]);
+    expect(mockToolkit.wallet.batch).toHaveBeenCalledWith([{ ...operations[0], kind: 'transaction', source: ADDRESS_A }]);
 });
 
 test('estimates limits, sends once, and waits for one confirmation', async () => {
     const app = load();
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    const { opGroup } = await app.evaluateTransaction([{ ...operations[0], source: ADDRESS_A }], ADDRESS_A);
     expect(mockToolkit.wallet.batch).toHaveBeenCalledWith([{
-        ...operations[0], kind: 'transaction', gasLimit: 123, storageLimit: 456, fee: 789, source: 'account-a'
+        ...operations[0], kind: 'transaction', gasLimit: 123, storageLimit: 456, fee: 789, source: ADDRESS_A
     }]);
     const { response } = await app.confirmTransaction(opGroup);
     expect(mockSend).toHaveBeenCalledTimes(1);
@@ -82,17 +86,34 @@ test('estimates limits, sends once, and waits for one confirmation', async () =>
     expect(mockConfirmation).toHaveBeenCalledWith(1);
 });
 
+test('Etherlink requires every included batch operation and internal callback to have applied', async () => {
+    const app = load('etherlink-shadownet');
+    const applied = { metadata: { operation_result: { status: 'applied' } } };
+    const confirmation = jest.fn(async () => ({ completed: true }));
+    const receipt = jest.fn(async () => [applied, { metadata: { operation_result: { status: 'failed' } } }]);
+    const operation = { confirmation, operationResults: receipt };
+    expect((await app.verifyTransaction(operation)).error.message).toMatch('did not apply');
+    receipt.mockResolvedValueOnce([{
+        metadata: { operation_result: { status: 'applied' }, internal_operation_results: [{ result: { status: 'failed' } }] }
+    }]);
+    expect((await app.verifyTransaction(operation)).error.message).toMatch('did not apply');
+    receipt.mockResolvedValueOnce([applied, applied]);
+    expect((await app.verifyTransaction(operation)).confirm).toEqual({ completed: true });
+    confirmation.mockResolvedValueOnce(undefined);
+    expect((await app.verifyTransaction(operation)).error.message).toMatch('not been confirmed');
+});
+
 test('refuses a batch after a wallet account change', async () => {
     const app = load();
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
-    mockActive = { ...mockActive, address: 'account-b' }; mockEvent();
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
+    mockActive = { ...mockActive, address: ADDRESS_B }; mockEvent();
     expect((await app.confirmTransaction(opGroup)).error).toBeInstanceOf(Error);
     expect(mockSend).not.toHaveBeenCalled();
 });
 
 test('refuses operations composed from stale displayed account data', async () => {
     const app = load();
-    expect((await app.evaluateTransaction(operations, 'account-b')).error).toBeInstanceOf(Error);
+    expect((await app.evaluateTransaction(operations, ADDRESS_B)).error).toBeInstanceOf(Error);
     expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
 });
 
@@ -102,13 +123,13 @@ test('refuses an account change during estimation', async () => {
         mockEvent();
         return [{ gasLimit: 123, storageLimit: 456, suggestedFeeMutez: 789 }];
     });
-    expect((await app.evaluateTransaction(operations, 'account-a')).error).toBeInstanceOf(Error);
+    expect((await app.evaluateTransaction(operations, ADDRESS_A)).error).toBeInstanceOf(Error);
     expect(mockSend).not.toHaveBeenCalled();
 });
 
 test('does not submit the same prepared batch twice concurrently', async () => {
     const app = load();
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
     const results = await Promise.all([app.confirmTransaction(opGroup), app.confirmTransaction(opGroup)]);
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(results.filter((result) => result.error)).toHaveLength(1);
@@ -128,18 +149,65 @@ test('allows a fresh permission attempt after rejection', async () => {
     const app = load();
     mockWallet.requestPermissions.mockRejectedValueOnce(new Error('cancelled'));
     await expect(app.getWallet()).rejects.toThrow('cancelled');
-    await expect(app.getWallet()).resolves.toEqual({ address: 'account-a' });
+    await expect(app.getWallet()).resolves.toEqual({ address: ADDRESS_A });
 });
 
 
 test('rechecks the session after Taquito mapping and its final head RPC read', async () => {
     const app = load();
-    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
     const provider = mockToolkit.setWalletProvider.mock.calls.at(-1)[0];
     mockSend.mockImplementation(async () => {
         mockEvent();
         return provider.sendOperations(operations);
     });
+
     expect((await app.confirmTransaction(opGroup)).error).toBeDefined();
+    expect(mockWallet.sendOperations).not.toHaveBeenCalled();
+});
+
+test.each([ADDRESS_B, '0x3766C7B66689b33395264DcAbfe4436E690D5A41'])('rejects explicit source %s before estimation instead of replacing its identity', async (source) => {
+    const app = load();
+    const result = await app.evaluateTransaction([{ ...operations[0], source }], ADDRESS_A);
+    expect(result.error).toEqual(expect.objectContaining({ message: expect.stringContaining('source does not match') }));
+    expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
+    expect(mockToolkit.wallet.batch).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
+});
+
+test.each([
+    ['etherlink-shadownet', 'NetXtLrzvQDobza', 'https://shadownet.etherlink.tzkt.io'],
+    ['etherlink-mainnet', 'NetXohUVN5QWR4f', 'https://etherlink.tzkt.io']
+])('%s checks Michelson RPC before requesting custom-network permissions', async (profile, chainId, explorer) => {
+    const app = load(profile);
+    const network = mockWalletConstructor.mock.calls[0][0].network;
+    expect(network.type).toBe('custom');
+    mockActive.network = network;
+    global.fetch.mockResolvedValue({ ok: true, json: async () => chainId });
+    await expect(app.getWallet()).resolves.toEqual({ address: ADDRESS_A });
+    expect(global.fetch).toHaveBeenCalledWith(`${network.rpcUrl}/chains/main/chain_id`, expect.anything());
+    expect(app.getExplorerLink()).toBe(explorer);
+    expect(mockWallet.requestPermissions).toHaveBeenCalledTimes(1);
+});
+
+test('wrong L2 RPC chain prevents permissions and transaction estimation', async () => {
+    const app = load('etherlink-shadownet');
+    mockActive.network = mockWalletConstructor.mock.calls[0][0].network;
+    global.fetch.mockResolvedValue({ ok: true, json: async () => 'NetXdQprcVkpaWU' });
+    await expect(app.getWallet()).rejects.toThrow('Wrong Michelson network');
+    expect(mockWallet.requestPermissions).not.toHaveBeenCalled();
+    expect((await app.evaluateTransaction(operations, ADDRESS_A)).error.message).toContain('Wrong Michelson network');
+    expect(mockToolkit.estimate.batch).not.toHaveBeenCalled();
+});
+
+test('a late L2 RPC network change is rejected immediately before handing operations to Beacon', async () => {
+    const app = load('etherlink-shadownet');
+    mockActive.network = mockWalletConstructor.mock.calls[0][0].network;
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
+    const provider = mockToolkit.setWalletProvider.mock.calls.at(-1)[0];
+    global.fetch.mockResolvedValue({ ok: true, json: async () => 'NetXdQprcVkpaWU' });
+    mockSend.mockImplementation(() => provider.sendOperations(operations));
+    const result = await app.confirmTransaction(opGroup);
+    expect(result.error.message).toContain('Wrong Michelson network');
     expect(mockWallet.sendOperations).not.toHaveBeenCalled();
 });

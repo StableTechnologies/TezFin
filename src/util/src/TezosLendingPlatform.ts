@@ -9,12 +9,13 @@ import {
     SupplyMarket,
     UnderlyingAsset,
     UnderlyingAssetMetadata,
+    isEtherlinkNetwork,
 } from './types';
 import { AssetType, TokenStandard } from './enum';
 import { TransferParams } from '@taquito/taquito';
 import { packDataBytes, unpackDataBytes } from '@taquito/michel-codec';
 import { encodeExpr } from '@taquito/utils';
-import { getContract, getToolkit } from './toolkit';
+import { assertProtocolNetwork, getContract, getToolkit } from './toolkit';
 import { Comptroller } from './Comptroller';
 import { FToken } from './FToken';
 import { InterestRateModel } from './contracts/InterestRateModel';
@@ -23,8 +24,21 @@ import bigInt from 'big-integer';
 import { tokenNames } from './const';
 import log from 'loglevel';
 import BigNumber from 'bignumber.js';
+import { ERC20Nac } from './ERC20Nac';
 
 export namespace TezosLendingPlatform {
+
+    // Michelson FAILWITH payloads arrive as packed hex (0x01 + uint32 length + UTF-8 string).
+    export function describeOracleError(error: unknown): string {
+        const message = error instanceof Error ? error.message : String(error);
+        const packed = /with: 0x01([0-9a-fA-F]{8})([0-9a-fA-F]*)/.exec(message);
+        if (packed) {
+            const hex = packed[2].slice(0, parseInt(packed[1], 16) * 2);
+            const reason = Buffer.from(hex, 'hex').toString('utf8');
+            if (/^[\x20-\x7e]+$/.test(reason)) return reason;
+        }
+        return message;
+    }
 
     export function MakeMarket(
         fToken: FToken.Storage,
@@ -32,7 +46,7 @@ export namespace TezosLendingPlatform {
         address: string,
         underlying: UnderlyingAsset,
         rateModel: InterestRateModel.Storage,
-        price: bigInt.BigInteger,
+        price: bigInt.BigInteger | null,
         level: number,
         network: Network,
     ): Market {
@@ -40,7 +54,7 @@ export namespace TezosLendingPlatform {
             name: tokenNames[underlying.assetType],
             underlying: underlying,
             administrator: fToken.administrator,
-            price: comptroller.markets[underlying.assetType].price,
+            price,
         };
         const supply: MarketData = {
             numParticipants: 0,
@@ -54,17 +68,14 @@ export namespace TezosLendingPlatform {
             rate: FToken.getBorrowRateApy(fToken, rateModel, network),
             rateFn: FToken.getDynamicBorrowRateApyFn(fToken, rateModel, network),
         };
-        const available = FToken.applyExchangeRate(
-            supply.totalAmount.minus(borrow.totalAmount).minus(fToken.totalReserves),
-            fToken,
-        );
+        const available = new BigNumber(fToken.currentCash.toString());
 
         return {
             currentPrice: price,
             address: address,
             asset: asset,
             cash: FToken.GetCash(fToken),
-            cashUsd: comptroller.markets[underlying.assetType].price.multiply(FToken.GetCash(fToken)),
+            cashUsd: price === null ? null : price.multiply(FToken.GetCash(fToken)).divide(bigInt(10).pow(underlying.decimals)),
             supply: supply,
             borrow: borrow,
             available: available,
@@ -76,6 +87,7 @@ export namespace TezosLendingPlatform {
             mintPaused: comptroller.markets[underlying.assetType].mintPaused,
             borrowPaused: comptroller.markets[underlying.assetType].borrowPaused,
             redeemPaused: comptroller.markets[underlying.assetType].redeemPaused,
+            supplyCap: comptroller.markets[underlying.assetType].supplyCap,
             exchangeRate: FToken.getExchangeRate(fToken),
             storage: fToken,
             rateModel: rateModel,
@@ -91,6 +103,7 @@ export namespace TezosLendingPlatform {
         protocolAddresses: ProtocolAddresses,
         server: string,
     ): Promise<MarketMap> {
+        await assertProtocolNetwork(protocolAddresses, server);
         const markets: MarketMap = {};
         const toolkit = getToolkit(server);
         const head = await toolkit.rpc.getBlockHeader();
@@ -100,7 +113,8 @@ export namespace TezosLendingPlatform {
             Object.keys(protocolAddresses.fTokens).map(async (asset) => {
                 const fTokenAddress = protocolAddresses.fTokens[asset];
                 const fTokenType = protocolAddresses.underlying[protocolAddresses.fTokensReverse[fTokenAddress]].tokenStandard;
-                let oraclePrice: bigInt.BigInteger;
+                let oraclePrice: bigInt.BigInteger | null;
+                let priceError: string | undefined;
                 if (recoveryMode) {
                     try {
                         oraclePrice = await PriceFeed.GetPrice(
@@ -108,10 +122,22 @@ export namespace TezosLendingPlatform {
                             protocolAddresses.oracle,
                             head.level,
                             server,
+                            protocolAddresses.network,
                         );
                     } catch (priceError) {
                         log.warn(`Price unavailable for ${asset} in recovery mode, using 0: ${priceError}`);
                         oraclePrice = bigInt(0);
+                    }
+                } else if (isEtherlinkNetwork(protocolAddresses.network)) {
+                    try {
+                        oraclePrice = await PriceFeed.GetValidatedPrice(
+                            protocolAddresses.fTokensReverse[fTokenAddress], protocolAddresses.oracle,
+                            protocolAddresses.comptroller, fTokenAddress, comptroller.markets[asset], server,
+                        );
+                    } catch (error) {
+                        priceError = describeOracleError(error);
+                        log.error(`Oracle price unavailable for ${asset}: ${priceError}`);
+                        oraclePrice = null;
                     }
                 } else {
                     // Normal operation must fail closed when the oracle is unavailable.
@@ -120,6 +146,7 @@ export namespace TezosLendingPlatform {
                         protocolAddresses.oracle,
                         head.level,
                         server,
+                        protocolAddresses.network,
                     );
                 }
                 try {
@@ -149,7 +176,9 @@ export namespace TezosLendingPlatform {
                         head.level,
                         protocolAddresses.network,
                     );
+                    if (priceError) markets[asset].priceError = priceError;
                 } catch (e) {
+                    if (isEtherlinkNetwork(protocolAddresses.network)) throw e;
                     log.error(`Failed in GetMarkets for ${asset} at ${protocolAddresses.fTokens[asset]}: ${e}`);
                 }
             }),
@@ -172,11 +201,16 @@ export namespace TezosLendingPlatform {
         const marketBalances = await GetFtokenBalances(address, markets, protocolAddresses, server);
 
         for (const asset in marketBalances) {
+            const price = isEtherlinkNetwork(protocolAddresses.network) ? markets[asset].currentPrice : comptroller.markets[asset].price;
             const scale = bigInt(10).pow(protocolAddresses.underlying[asset].decimals);
-            marketBalances[asset].supplyBalanceUsd = comptroller.markets[asset].price
-                .multiply(marketBalances[asset].supplyBalanceUnderlying)
+            const supply = isEtherlinkNetwork(protocolAddresses.network)
+                ? bigInt(FToken.applyExchangeRate(marketBalances[asset].supplyBalanceUnderlying, markets[asset].storage)
+                    .integerValue(BigNumber.ROUND_FLOOR).toFixed(0))
+                : marketBalances[asset].supplyBalanceUnderlying;
+            marketBalances[asset].supplyBalanceUsd = price === null ? null : price
+                .multiply(supply)
                 .divide(scale);
-            marketBalances[asset].loanBalanceUsd = comptroller.markets[asset].price
+            marketBalances[asset].loanBalanceUsd = price === null ? null : price
                 .multiply(marketBalances[asset].loanBalanceUnderlying)
                 .divide(scale);
             marketBalances[asset].collateral = collaterals.includes(asset as AssetType);
@@ -187,19 +221,20 @@ export namespace TezosLendingPlatform {
         let totalLoanUsd = bigInt(0);
         for (const asset in marketBalances) {
             if (marketBalances[asset].collateral!) {
-                totalCollateralUsd = totalCollateralUsd.add(marketBalances[asset].supplyBalanceUsd!);
+                totalCollateralUsd = totalCollateralUsd.add(marketBalances[asset].supplyBalanceUsd ?? bigInt(0));
             }
-            totalSupplyingUsd = totalSupplyingUsd.add(marketBalances[asset].supplyBalanceUsd!);
-            totalLoanUsd = totalLoanUsd.add(marketBalances[asset].loanBalanceUsd!);
+            totalSupplyingUsd = totalSupplyingUsd.add(marketBalances[asset].supplyBalanceUsd ?? bigInt(0));
+            totalLoanUsd = totalLoanUsd.add(marketBalances[asset].loanBalanceUsd ?? bigInt(0));
         }
 
+        const priced = Object.values(markets).every((market) => market.currentPrice !== null);
         return {
             address,
             underlyingBalances,
             marketBalances,
-            totalSupplyingUsd,
-            totalCollateralUsd,
-            totalLoanUsd,
+            totalSupplyingUsd: priced ? totalSupplyingUsd : null,
+            totalCollateralUsd: priced ? totalCollateralUsd : null,
+            totalLoanUsd: priced ? totalLoanUsd : null,
             health: 1000,
             rate: 1,
         };
@@ -220,6 +255,7 @@ export namespace TezosLendingPlatform {
                     markets[asset].storage.borrow.borrowIndex,
                     protocolAddresses.fTokens[asset],
                     server,
+                    isEtherlinkNetwork(protocolAddresses.network),
                 );
             }),
         );
@@ -240,6 +276,8 @@ export namespace TezosLendingPlatform {
                     const toolkit = getToolkit(server);
                     const bal = await toolkit.tz.getBalance(address);
                     balances[asset] = new BigNumber(bal.toString());
+                } else if (underlying.tokenStandard === TokenStandard.ERC20) {
+                    balances[asset] = new BigNumber((await ERC20Nac.GetBalance(underlying, address, server)).toString());
                 } else if (underlying.tokenStandard === TokenStandard.FA12_PACKED) {
                     try {
                         const toolkit = getToolkit(server);
@@ -343,9 +381,7 @@ export namespace TezosLendingPlatform {
         markets: MarketMap,
         compare: (bi: bigInt.BigInteger) => boolean,
     ): { [assetType: string]: SupplyMarket } {
-        const assets: AssetType[] = balances
-            ? Object.keys(balances).map((a) => a as AssetType)
-            : Object.keys(markets).map((a) => a as AssetType);
+        const assets = Object.keys(markets).map((a) => a as AssetType);
 
         const suppliedMarkets: { [assetType: string]: SupplyMarket } = {};
         for (const asset of assets) {
@@ -362,7 +398,7 @@ export namespace TezosLendingPlatform {
                     rate: markets[asset].supply.rate,
                     balance: bigInt(0),
                     balanceUnderlying: new BigNumber(0),
-                    balanceUsd: bigInt(0),
+                    balanceUsd: markets[asset].currentPrice === null ? null : bigInt(0),
                     collateral: false,
                 };
             }
@@ -375,9 +411,7 @@ export namespace TezosLendingPlatform {
         markets: MarketMap,
         compare: (bi: bigInt.BigInteger) => boolean,
     ): { [assetType: string]: BorrowMarket } {
-        const assets: AssetType[] = balances
-            ? Object.keys(balances).map((a) => a as AssetType)
-            : Object.keys(markets).map((a) => a as AssetType);
+        const assets = Object.keys(markets).map((a) => a as AssetType);
 
         const borrowedMarkets: { [assetType: string]: BorrowMarket } = {};
         for (const asset of assets) {
@@ -398,7 +432,7 @@ export namespace TezosLendingPlatform {
                 borrowedMarkets[asset] = {
                     rate: markets[asset].borrow.rate,
                     balanceUnderlying: bigInt(0),
-                    balanceUsd: bigInt(0),
+                    balanceUsd: markets[asset].currentPrice === null ? null : bigInt(0),
                     liquidityUnderlying: markets[asset].cash,
                     liquidityUsd: markets[asset].cashUsd,
                     outstandingLoan: bigInt(0),
@@ -410,20 +444,32 @@ export namespace TezosLendingPlatform {
 
     // --- OpGroup builders (return TransferParams[]) ---
 
+    export async function IsDebtFree(
+        address: string, protocolAddresses: ProtocolAddresses, server: string,
+    ): Promise<boolean> {
+        await assertProtocolNetwork(protocolAddresses, server);
+        const balances = await Promise.all(Object.entries(protocolAddresses.fTokens).map(([asset, market]) =>
+            FToken.GetBalance(address, protocolAddresses.underlying[asset].assetType, bigInt('1000000000000000000'), market, server, true)));
+        return balances.every((balance) => balance.loanPrincipal.isZero());
+    }
+
     /**
      * Build permission operations for underlying token (FA1.2 approve / FA2 update_operators).
      */
     export function permissionOperation(
         asset: AssetType,
-        amount: number,
+        amount: number | string,
         cancelPermission: boolean,
         protocolAddresses: ProtocolAddresses,
         pkh: string,
+        spenderAlias?: string,
     ): TransferParams[] | undefined {
         const underlying: UnderlyingAsset =
             protocolAddresses.underlying[asset] ?? { assetType: AssetType.XTZ, tokenStandard: TokenStandard.XTZ, decimals: 6 };
 
         switch (underlying.tokenStandard) {
+            case TokenStandard.ERC20:
+                return ERC20Nac.PermissionOperations(underlying, spenderAlias, amount, cancelPermission);
             case TokenStandard.FA12:
                 if (cancelPermission) return undefined;
                 // Reset approval to 0, then set to amount
@@ -481,9 +527,15 @@ export namespace TezosLendingPlatform {
         mint: FToken.MintPair,
         protocolAddresses: ProtocolAddresses,
         pkh: string,
+        spenderAlias?: string,
     ): TransferParams[] {
         mint.underlying = mint.underlying.toUpperCase() as AssetType;
         let ops: TransferParams[] = [];
+        const underlying = protocolAddresses.underlying[mint.underlying];
+        const protectedMint = FToken.RequiresProtectedMint(underlying);
+        if (underlying.tokenStandard === TokenStandard.ERC20) {
+            ops.push(ERC20Nac.RegisterAliasOperation(protocolAddresses.fTokens[mint.underlying], pkh));
+        }
         // Accrue interest on all markets
         ops = ops.concat(FToken.AccrueInterestOpGroup(
             Object.keys(protocolAddresses.fTokens) as AssetType[],
@@ -491,12 +543,12 @@ export namespace TezosLendingPlatform {
             pkh,
         ));
         // Permission for underlying token
-        const permOp = permissionOperation(mint.underlying, mint.amount, false, protocolAddresses, pkh);
+        const permOp = permissionOperation(mint.underlying, mint.amount, false, protocolAddresses, pkh, spenderAlias);
         if (permOp) ops.push(...permOp);
         // Mint
-        ops.push(FToken.MintOperation(mint, protocolAddresses.fTokens[mint.underlying], pkh));
+        ops.push(FToken.MintOperation(mint, protocolAddresses.fTokens[mint.underlying], pkh, protectedMint));
         // Remove permission
-        const removePermOp = permissionOperation(mint.underlying, mint.amount, true, protocolAddresses, pkh);
+        const removePermOp = permissionOperation(mint.underlying, mint.amount, true, protocolAddresses, pkh, spenderAlias);
         if (removePermOp) ops.push(...removePermOp);
         return ops;
     }
@@ -506,10 +558,15 @@ export namespace TezosLendingPlatform {
         _collaterals: AssetType[] | string,
         protocolAddresses: ProtocolAddresses,
         pkh: string,
+        debtFree = false,
     ): TransferParams[] {
         const recoveryMode = Boolean(protocolAddresses.comptrollerDataSource);
         let ops: TransferParams[] = [];
-        if (recoveryMode) {
+        // CERC20 can only pay a registered alias; share recipients may never have minted, borrowed or repaid.
+        if (protocolAddresses.underlying[redeem.underlying]?.tokenStandard === TokenStandard.ERC20) {
+            ops.push(ERC20Nac.RegisterAliasOperation(protocolAddresses.fTokens[redeem.underlying], pkh));
+        }
+        if (recoveryMode || (isEtherlinkNetwork(protocolAddresses.network) && debtFree)) {
             // In recovery mode accrue only the redeemed market — Guard handles liquidity checks
             ops = ops.concat(FToken.AccrueInterestOpGroup([redeem.underlying as AssetType], protocolAddresses, pkh));
         } else {
@@ -528,6 +585,9 @@ export namespace TezosLendingPlatform {
         pkh: string,
     ): TransferParams[] {
         let ops: TransferParams[] = [];
+        if (protocolAddresses.underlying[borrow.underlying]?.tokenStandard === TokenStandard.ERC20) {
+            ops.push(ERC20Nac.RegisterAliasOperation(protocolAddresses.fTokens[borrow.underlying], pkh));
+        }
         // Data relevance
         ops = ops.concat(Comptroller.DataRelevanceOpGroup([], protocolAddresses, pkh));
         // Borrow
@@ -539,21 +599,25 @@ export namespace TezosLendingPlatform {
         repayBorrow: FToken.RepayBorrowPair,
         protocolAddresses: ProtocolAddresses,
         pkh: string,
+        spenderAlias?: string,
     ): TransferParams[] {
         const recoveryMode = Boolean(protocolAddresses.comptrollerDataSource);
         let ops: TransferParams[] = [];
+        if (protocolAddresses.underlying[repayBorrow.underlying]?.tokenStandard === TokenStandard.ERC20) {
+            ops.push(ERC20Nac.RegisterAliasOperation(protocolAddresses.fTokens[repayBorrow.underlying], pkh));
+        }
         // In recovery mode accrue only the repaid market; otherwise accrue all markets
         const marketsToAccrue = recoveryMode
             ? [repayBorrow.underlying as AssetType]
             : Object.keys(protocolAddresses.fTokens) as AssetType[];
         ops = ops.concat(FToken.AccrueInterestOpGroup(marketsToAccrue, protocolAddresses, pkh));
         // Permission
-        const permOp = permissionOperation(repayBorrow.underlying, repayBorrow.amount, false, protocolAddresses, pkh);
+        const permOp = permissionOperation(repayBorrow.underlying, repayBorrow.amount, false, protocolAddresses, pkh, spenderAlias);
         if (permOp) ops.push(...permOp);
         // RepayBorrow
         ops.push(FToken.RepayBorrowOperation(repayBorrow, protocolAddresses.fTokens[repayBorrow.underlying], pkh));
         // Remove permission
-        const removePermOp = permissionOperation(repayBorrow.underlying, repayBorrow.amount, true, protocolAddresses, pkh);
+        const removePermOp = permissionOperation(repayBorrow.underlying, repayBorrow.amount, true, protocolAddresses, pkh, spenderAlias);
         if (removePermOp) ops.push(...removePermOp);
         return ops;
     }

@@ -24,11 +24,54 @@ const {
     enforceDeploymentPreflight,
     runDeployment,
 } = require('../util.js');
-const { checkNetworkExpectation, MAINNET_CHAIN_IDS } = require('../assert_network.js');
+const { assertNetwork, checkNetworkExpectation, MAINNET_CHAIN_IDS } = require('../assert_network.js');
+const { resolveNetworkConfig, resolveManifestPath } = require('../network_profiles.js');
 const { findMissingCanonicalKeys, verifyAgainstAllowlist, REQUIRED_CANONICAL_KEYS, VETTED_MAINNET_ADDRESSES } = require('../mainnet_preflight.js');
-const { parsePriceResult } = require('../verify_mainnet_oracle.js');
+const { parsePriceResult, verifyMainnetOracle } = require('../verify_mainnet_oracle.js');
+const { verifyShadownetPythOracle } = require('../verify_shadownet_pyth_oracle.js');
+const { config } = require('../util.js');
 const { isActuallyMainnet, resolveApprovedConfidenceLimits } = require('../configure_pyth_oracle.js');
 const { createFreshTargetManifestCopy, deployCompiledTarget, resolveCompiledContractsPath } = require('../deploy_compiled_target.js');
+
+test('read-only oracle verifiers reject wrong RPC and manifest chains before any contract view', async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tezfin-verifier-network-'));
+    const manifestPath = path.join(directory, 'manifest.json');
+    const previous = { networkProfile: config.networkProfile, originator: config.originator, tezosNode: config.tezosNode };
+    t.after(() => {
+        Object.assign(config, previous);
+        fs.rmSync(directory, { recursive: true, force: true });
+    });
+    config.tezosNode = 'https://verifier-test.example';
+    config.originator = { pkh: 'tz1TestSource' };
+    let actualChainId;
+    const methods = [];
+    t.mock.method(global, 'fetch', async (url, options = {}) => {
+        methods.push(options.method ?? 'GET');
+        return {
+            ok: true,
+            json: async () => url.endsWith('/chain_id')
+                ? actualChainId
+                : { timestamp: '2026-08-26T12:00:00Z' },
+        };
+    });
+    for (const [profile, expected, other, verify] of [
+        ['mainnet', 'NetXdQprcVkpaWU', 'NetXohUVN5QWR4f', verifyMainnetOracle],
+        ['shadownet', 'NetXsqzbfFenSTS', 'NetXtLrzvQDobza', verifyShadownetPythOracle],
+        ['etherlink-shadownet', 'NetXtLrzvQDobza', 'NetXohUVN5QWR4f', verifyShadownetPythOracle],
+    ]) {
+        config.networkProfile = profile;
+        const manifest = { PriceOracle: 'KT1TestOracle', TezFinOracle: 'KT1TestOracle', OriginatorAddress: 'tz1TestSource', networkProfile: profile };
+        actualChainId = other;
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, chainId: expected }));
+        await assert.rejects(verify(manifestPath), /Expected .* chain id/);
+        actualChainId = expected;
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, chainId: other }));
+        await assert.rejects(verify(manifestPath), /was created for\/configured with chain/);
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, chainId: expected, networkProfile: 'etherlink-mainnet' }));
+        await assert.rejects(verify(manifestPath), /declares networkProfile/);
+    }
+    assert.ok(methods.every((method) => method === 'GET'), 'no oracle views may run for mismatched networks');
+});
 
 test('fresh target deployment removes only the copied TezFinOracle entry and originates it', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tezfin-fresh-oracle-'));
@@ -173,6 +216,105 @@ test('assertNetwork guard: accepts a correctly-matched mainnet chain id', () => 
     assert.doesNotThrow(() => checkNetworkExpectation('mainnet', 'mainnet', mainnetChainId, 'https://node.example'));
 });
 
+test('Etherlink profiles override stale L1 network settings and select isolated manifests', () => {
+    const base = {
+        networkProfile: 'mainnet', chainId: 'NetXdQprcVkpaWU', tezosNode: 'https://l1.invalid',
+        originator: { pkh: 'tz1PublicAdmin' }, feeSafetyMultiplier: 1.2,
+    };
+    const mainnet = resolveNetworkConfig(base, { TEZFIN_NETWORK_PROFILE: 'etherlink-mainnet' });
+    const testnet = resolveNetworkConfig(base, { TEZFIN_NETWORK_PROFILE: 'etherlink-shadownet' });
+    assert.equal(mainnet.chainId, 'NetXohUVN5QWR4f');
+    assert.equal(mainnet.evmChainId, 42793);
+    assert.equal(mainnet.tezosNode, 'https://michelson.etherlink.mainnet.octez.io');
+    assert.equal(testnet.chainId, 'NetXtLrzvQDobza');
+    assert.equal(testnet.evmChainId, 127823);
+    assert.deepEqual(mainnet.originator, base.originator);
+    assert.equal(base.chainId, 'NetXdQprcVkpaWU');
+    const paths = ['mainnet', 'shadownet', 'etherlink-mainnet', 'etherlink-shadownet']
+        .map((profile) => resolveManifestPath(profile, {}));
+    assert.equal(new Set(paths).size, 4);
+    assert.equal(path.basename(paths[2]), 'deploy.etherlink-mainnet.json');
+    assert.equal(path.basename(paths[3]), 'deploy.etherlink-shadownet.json');
+    assert.equal(resolveManifestPath(mainnet.networkProfile, { DEPLOY_MANIFEST: '/tmp/explicit l2.json' }), '/tmp/explicit l2.json');
+    assert.throws(() => resolveNetworkConfig(base, { TEZFIN_NETWORK_PROFILE: 'etherlink-typo' }), /Unknown network profile/);
+    assert.throws(() => resolveManifestPath('etherlink-typo', {}), /Unknown network profile/);
+    assert.deepEqual(resolveNetworkConfig(base, {}), base);
+    assert.equal(path.basename(resolveManifestPath(undefined, {})), 'deploy.json');
+});
+
+test('L1 and Etherlink Mainnet profiles cannot be interchanged; Previewnet rejects either mainnet', () => {
+    for (const [profile, chainId] of [
+        ['mainnet', 'NetXohUVN5QWR4f'],
+        ['etherlink-mainnet', 'NetXdQprcVkpaWU'],
+        ['etherlink-mainnet', 'NetXtLrzvQDobza'],
+        ['etherlink-shadownet', 'NetXohUVN5QWR4f'],
+    ]) {
+        assert.throws(() => checkNetworkExpectation(profile, profile, chainId, 'https://rpc.invalid'), /Expected .* chain id/);
+    }
+    assert.doesNotThrow(() => checkNetworkExpectation('etherlink-mainnet', 'etherlink-mainnet', 'NetXohUVN5QWR4f', 'https://rpc.invalid'));
+    assert.doesNotThrow(() => checkNetworkExpectation('etherlink-shadownet', 'etherlink-shadownet', 'NetXtLrzvQDobza', 'https://rpc.invalid'));
+    for (const chainId of MAINNET_CHAIN_IDS) {
+        assert.throws(() => checkNetworkExpectation('previewnet', 'previewnet', chainId, 'https://rpc.invalid'), /against mainnet/);
+    }
+});
+
+test('Etherlink public network check verifies both interfaces without requiring a signer', async (t) => {
+    const configuration = resolveNetworkConfig({}, { TEZFIN_NETWORK_PROFILE: 'etherlink-shadownet' });
+    let evmChainId = '0x1f34f';
+    const calls = [];
+    t.mock.method(console, 'log', () => {});
+    const timestamp = Math.floor(Date.now() / 1000) - 5;
+    t.mock.method(global, 'fetch', async (url, options) => {
+        calls.push(url);
+        const method = options?.body ? JSON.parse(options.body).method : null;
+        return {
+            ok: true,
+            json: async () => method === 'eth_chainId' ? { result: evmChainId }
+                : method === 'eth_getBlockByNumber' ? { result: {
+                    number: '0x7b', timestamp: `0x${timestamp.toString(16)}`, hash: `0x${'a'.repeat(64)}`,
+                } }
+                    : url.endsWith('/header') ? { level: 123, timestamp: new Date(timestamp * 1000).toISOString(), hash: 'BTestHead' }
+                        : configuration.chainId,
+        };
+    });
+    await assertNetwork('etherlink-shadownet', configuration);
+    assert.deepEqual(calls, [
+        `${configuration.tezosNode}/chains/main/chain_id`, configuration.evmNode,
+        `${configuration.tezosNode}/chains/main/blocks/head/header`, configuration.evmNode,
+    ]);
+    evmChainId = '0xa729';
+    await assert.rejects(assertNetwork('etherlink-shadownet', configuration), /EVM RPC does not match/);
+    evmChainId = null;
+    await assert.rejects(assertNetwork('etherlink-shadownet', configuration), /RPC returned no result/);
+});
+
+test('Etherlink Mainnet never permits a testnet confidence approval bypass, even under a mislabeled profile', () => {
+    for (const [profile, chainId] of [
+        ['etherlink-mainnet', 'NetXtLrzvQDobza'],
+        ['etherlink-shadownet', 'NetXohUVN5QWR4f'],
+    ]) {
+        assert.equal(isActuallyMainnet(profile, chainId), true);
+        assert.throws(() => resolveApprovedConfidenceLimits({
+            PythConfidenceLimitsBps: { BTC_USD: 25, XTZ_USD: 50, USDT_USD: 10 },
+            PythConfidenceLimitsApproved: false,
+        }, 'l2 manifest', isActuallyMainnet(profile, chainId)), /no override for mainnet/);
+    }
+});
+
+test('Etherlink Mainnet raw deployment is blocked before manifest writes or the L1 preflight', async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tezfin-l2-profile-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const manifest = path.join(directory, 'deploy.etherlink-mainnet.json');
+    const neverRunL1Preflight = async () => assert.fail('L1 allowlist must not run on Etherlink');
+    await assert.rejects(enforceDeploymentPreflight(
+        manifest, 'etherlink-mainnet', 'NetXohUVN5QWR4f', neverRunL1Preflight, neverRunL1Preflight,
+    ), /Etherlink Mainnet deployment is not enabled yet/);
+    await assert.rejects(runDeployment('/unused-compiled-directory', manifest, {
+        createTezosClient: async () => ({ chainId: 'NetXohUVN5QWR4f', publicKeyHash: 'tz1PublicAdmin', tezos: {} }),
+    }), /Etherlink Mainnet deployment is not enabled yet/);
+    assert.equal(fs.existsSync(manifest), false);
+});
+
 test('isActuallyMainnet: true for a mainnet-labeled profile, regardless of chain id', () => {
     assert.equal(isActuallyMainnet('mainnet', 'NetXY2oPPzkxUW1'), true);
 });
@@ -183,7 +325,7 @@ test('isActuallyMainnet: true for a mislabeled profile connected to an actual ma
 });
 
 test('isActuallyMainnet: false when neither the profile nor the connected chain id is mainnet', () => {
-    assert.equal(isActuallyMainnet('shadownet', 'NetXtLrzvQDobza'), false);
+    assert.equal(isActuallyMainnet('shadownet', 'NetXsqzbfFenSTS'), false);
 });
 
 test('resolveApprovedConfidenceLimits: returns limits when approved, regardless of mainnet', () => {
@@ -626,4 +768,12 @@ test('mainnet oracle guard: rejects milliseconds, future timestamps, stale price
         () => parsePriceResult('TZBTCUSDT', { data: { args: [{ int: '1' }, { int: '1784400000' }] } }, 1784510030, 300),
         /price is stale/,
     );
+});
+
+test('checked-in default deploy config is the Tezos L1 profile with its own chain id', () => {
+    const checkedIn = require('../config.json');
+    const profile = require('../network_profiles.js').getNetworkProfile(checkedIn.networkProfile);
+    // Legacy L1 compile targets read this default; Etherlink runs take their profile from the run manifest.
+    assert.equal(checkedIn.networkProfile.startsWith('etherlink-'), false);
+    assert.equal(checkedIn.chainId, profile.chainId);
 });
