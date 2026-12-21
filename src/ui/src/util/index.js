@@ -1,8 +1,10 @@
 import { TezosToolkit, OpKind } from '@taquito/taquito';
 import { BeaconWallet } from '@taquito/beacon-wallet';
+import { defaultEventCallbacks } from '@ecadlabs/beacon-dapp';
 import BigNumber from 'bignumber.js';
 import bigInt from 'big-integer';
 import createWalletSession from './walletSession';
+import createWalletHandoff from './walletHandoff';
 
 // eslint-disable-next-line import/no-dynamic-require
 const config = require(`../library/${process.env.REACT_APP_ENV || 'mainnet'}-network-config.json`);
@@ -14,9 +16,18 @@ const Tezos = new TezosToolkit(config.infra.tezosNode);
 const beaconNetwork = config.infra.network === 'tezosx-previewnet'
     ? { type: 'custom', rpcUrl: config.infra.tezosNode, name: 'TezosX Previewnet' }
     : { type: config.infra.network };
-const wallet = new BeaconWallet({ name: config.dappName, network: beaconNetwork });
+const handoff = createWalletHandoff(navigator.userAgent, defaultEventCallbacks.OPERATION_REQUEST_SENT);
+const projectId = process.env.REACT_APP_WALLETCONNECT_PROJECT_ID?.trim();
+const wallet = new BeaconWallet({
+    name: config.dappName,
+    network: beaconNetwork,
+    ...handoff.options,
+    ...(projectId && { walletConnectOptions: { projectId } })
+});
+export const subscribeToHandoff = handoff.subscribe;
 Tezos.setWalletProvider(wallet);
 const walletSession = createWalletSession(wallet.client, beaconNetwork);
+walletSession.subscribe(handoff.invalidate);
 const preparedSessions = new WeakMap();
 export const subscribeToWalletChanges = walletSession.subscribe;
 export const captureWalletSession = walletSession.capture;
@@ -28,7 +39,7 @@ const createBatch = (operations, session) => {
     const provider = Object.create(wallet);
     provider.sendOperations = async (params) => {
         await walletSession.assertCurrent(session);
-        return wallet.sendOperations(params);
+        return handoff.send(wallet, session.address, params);
     };
     const toolkit = new TezosToolkit(config.infra.tezosNode);
     toolkit.setWalletProvider(provider);

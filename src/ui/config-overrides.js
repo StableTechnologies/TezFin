@@ -36,3 +36,12 @@ module.exports = function override(config) {
     config.ignoreWarnings = [/Failed to parse source map/];
     return config;
 };
+
+// The wallet SDK imports ESM-only dependencies. Rewired would append the
+// default node_modules exclusion to overrides supplied through package.json.
+module.exports.jest = (config) => ({
+    ...config,
+    transformIgnorePatterns: config.transformIgnorePatterns.map((pattern) => (
+        pattern.includes('node_modules') ? '[/\\\\]node_modules[/\\\\](?!(@noble|@stablelib)[/\\\\])' : pattern
+    ))
+});
