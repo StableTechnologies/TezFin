@@ -94,8 +94,6 @@ const BorrowModal = (props) => {
         setEvaluationError(error);
     };
 
-    useEffect(() => tokenText && handleOpenInitialize(), [tokenText]);
-
     useEffect(() => {
         if (opGroup) {
             setInitializeModal(false);

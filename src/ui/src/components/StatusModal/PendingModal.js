@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 
 import IconButton from '@mui/material/IconButton';
+import Button from '@mui/material/Button';
 
 import StatusModal from './index';
 
@@ -9,18 +10,43 @@ import confirmGif from '../../assets/confirm.gif';
 import CopyIcon from '../../assets/copyIcon.svg';
 
 import useStyles from './style';
-import { shorten, getExplorerLink } from '../../util';
+import { shorten, getExplorerLink, subscribeToHandoff } from '../../util';
 
 const PendingModal = (props) => {
     const classes = useStyles();
     const { token, tokenText, response } = props;
 
-    const [transactionHash, setTransactionHash] = useState('one');
+    const transactionHash = response?.opHash;
+    const [handoff, setHandoff] = useState(null);
 
     useEffect(() => {
-        // eslint-disable-next-line no-unused-expressions
-        response && setTransactionHash(response.opHash);
-    }, [response]);
+        if (props.open && !response) { return subscribeToHandoff(setHandoff); }
+        setHandoff(null);
+        return undefined;
+    }, [props.open, response]);
+
+    if (handoff && !response) {
+        const messages = {
+            preparing: 'Keep this tab open while WalletConnect prepares the request.',
+            ready: 'Open Kukai to review the request. Return here after you confirm.',
+            check: 'No prompt? Check your wallet activity. If no request is pending or completed, reload this tab and reconnect Kukai before retrying.',
+            changed: 'Your wallet connection changed. Check your original wallet for a pending request before retrying.'
+        };
+        const canOpen = handoff === 'ready' || handoff === 'check';
+        return (
+            <StatusModal
+                {...props}
+                gifSrc={confirmGif}
+                title={canOpen ? 'Review in Kukai' : 'Waiting for Wallet'}
+                tokenText={<span role="status">{messages[handoff]}</span>}
+                button={canOpen && (
+                    <Button component="a" href="kukai://" variant="contained" className={classes.openWallet}>
+                        Open Kukai
+                    </Button>
+                )}
+            />
+        );
+    }
 
     return (
         <StatusModal

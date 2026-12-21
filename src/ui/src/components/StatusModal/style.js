@@ -5,7 +5,7 @@ const useStyles = makeStyles({
     root: {
         '& .MuiDialog-paper': {
             width: '472px',
-            height: '427px',
+            minHeight: 'min(427px, calc(100% - 64px))',
             textAlign: 'center',
             borderRadius: '0',
             color: '#000'
@@ -36,6 +36,12 @@ const useStyles = makeStyles({
     },
     copyBtn: {
         marginTop: '-3px'
+    },
+    openWallet: {
+        marginTop: '1rem !important',
+        minHeight: '44px',
+        width: '100%',
+        textTransform: 'none !important'
     },
     modalBtn: {
         marginTop: '1rem',

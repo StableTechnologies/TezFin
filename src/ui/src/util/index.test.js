@@ -22,6 +22,7 @@ const mockToolkit = {
     wallet: { batch: jest.fn(() => ({ send: mockSend })) }
 };
 const mockWalletConstructor = jest.fn(() => mockWallet);
+jest.mock('@ecadlabs/beacon-dapp', () => ({ defaultEventCallbacks: { OPERATION_REQUEST_SENT: jest.fn() } }));
 jest.mock('@taquito/beacon-wallet', () => ({
     BeaconWallet: function Wallet(...args) { return mockWalletConstructor(...args); }
 }));
@@ -48,7 +49,28 @@ beforeEach(() => {
     mockToolkit.estimate.batch.mockImplementation(async () => [{ gasLimit: 123, storageLimit: 456, suggestedFeeMutez: 789 }]);
     mockWallet.requestPermissions.mockResolvedValue(undefined);
 });
-afterEach(() => { delete process.env.REACT_APP_ENV; });
+afterEach(() => {
+    delete process.env.REACT_APP_ENV;
+    delete process.env.REACT_APP_WALLETCONNECT_PROJECT_ID;
+    jest.restoreAllMocks();
+});
+
+test('iPhone defers opening the wallet and honors an optional public WalletConnect ID', () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) Version/18.0 Safari');
+    process.env.REACT_APP_WALLETCONNECT_PROJECT_ID = ' public-id ';
+    load();
+    expect(mockWalletConstructor.mock.calls[0][0]).toMatchObject({
+        enableAppSwitching: false,
+        walletConnectOptions: { projectId: 'public-id' },
+        eventHandlers: { OPERATION_REQUEST_SENT: { handler: expect.any(Function) } }
+    });
+});
+
+test('without a project ID the SDK keeps its default connection options', () => {
+    process.env.REACT_APP_WALLETCONNECT_PROJECT_ID = ' ';
+    load();
+    expect(mockWalletConstructor.mock.calls[0][0]).not.toHaveProperty('walletConnectOptions');
+});
 
 test.each(['mainnet', 'shadownet'])('%s permissions omit a custom RPC for mobile wallets', async (type) => {
     const app = load(type);
