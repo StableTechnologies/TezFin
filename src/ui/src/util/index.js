@@ -1,3 +1,4 @@
+/* eslint-env browser */
 import { TezosToolkit, OpKind } from '@taquito/taquito';
 import { BeaconWallet } from '@taquito/beacon-wallet';
 import { defaultEventCallbacks } from '@ecadlabs/beacon-dapp';
@@ -5,6 +6,7 @@ import BigNumber from 'bignumber.js';
 import bigInt from 'big-integer';
 import createWalletSession from './walletSession';
 import createWalletHandoff from './walletHandoff';
+import { markWalletStorageStale, scheduleWalletReset } from './walletStorage';
 
 // eslint-disable-next-line import/no-dynamic-require
 const config = require(`../library/${process.env.REACT_APP_ENV || 'mainnet'}-network-config.json`);
@@ -56,24 +58,40 @@ const createBatch = (operations, session) => {
  */
 export const shorten = (first, last, str) => `${str.substring(0, first)}...${str.substring(str.length - last)}`;
 
-/**
- * This function lets a user to connect to a tezos wallet.
- *
- * @returns clients
- */
+let disconnecting;
 export const getWallet = async () => {
+    if (disconnecting) {
+        throw new Error('Wallet disconnect is in progress.');
+    }
     await wallet.requestPermissions();
     const { address } = await walletSession.capture();
     return { address };
 };
 
-/**
- * This function let's a user disconnects from an account.
- */
-export const deactivateAccount = async () => {
-    walletSession.invalidate();
-    await wallet.disconnect();
-    await wallet.client.removeAllAccounts();
+export const retireWallet = walletSession.close;
+
+// Give the SDK a chance to notify the peer, but an unreachable wallet must
+// never keep this browser signed in. Local cleanup runs before the next boot.
+const disconnectPeer = async () => {
+    try {
+        await wallet.disconnect();
+    } finally {
+        await wallet.client.removeAllAccounts();
+    }
+};
+
+export const deactivateAccount = (openPicker = false) => {
+    if (!disconnecting) {
+        retireWallet();
+        // Closing Safari while waiting for the peer must still sign this tab out.
+        markWalletStorageStale();
+        let timer;
+        const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 3000); });
+        disconnecting = Promise.race([disconnectPeer().catch(() => undefined), timeout])
+            .finally(() => clearTimeout(timer))
+            .then(() => scheduleWalletReset(openPicker));
+    }
+    return disconnecting;
 };
 
 /**
