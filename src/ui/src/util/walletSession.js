@@ -1,6 +1,7 @@
 /** Keep UI requests and prepared operations tied to one wallet session. */
 const createWalletSession = (client, network) => {
     let generation = 0;
+    let closed = false;
     const listeners = new Set();
     const invalidate = () => {
         generation += 1;
@@ -13,7 +14,11 @@ const createWalletSession = (client, network) => {
         && (network.type !== 'custom' || account.network.rpcUrl?.replace(/\/$/, '') === network.rpcUrl?.replace(/\/$/, ''));
     const read = async () => {
         await ready;
-        return client.getActiveAccount();
+        if (closed) {
+            return undefined;
+        }
+        const account = await client.getActiveAccount();
+        return closed ? undefined : account;
     };
     const changed = () => new Error('Wallet account or network changed. Reconnect and review the transaction again.');
     const capture = async (expectedAddress) => {
@@ -38,6 +43,12 @@ const createWalletSession = (client, network) => {
     return {
         capture,
         invalidate,
+        close() {
+            // SDK events and reads can finish after logout starts. Only a new
+            // client on a freshly prepared page may display an account again.
+            closed = true;
+            invalidate();
+        },
         getAddress: async () => {
             const account = await read();
             return account && matchesNetwork(account) ? account.address : undefined;

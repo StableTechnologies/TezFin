@@ -38,6 +38,8 @@ const load = (environment = 'mainnet') => {
 const operations = [{ to: 'contract', amount: 1 }];
 beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
     mockClient.getActiveAccount.mockImplementation(async () => mockActive);
     mockClient.subscribeToEvent.mockImplementation(async (event, callback) => { mockEvent = callback; });
     mockClient.removeAllAccounts.mockImplementation(async () => { mockActive = undefined; });
@@ -50,6 +52,7 @@ beforeEach(() => {
     mockWallet.requestPermissions.mockResolvedValue(undefined);
 });
 afterEach(() => {
+    jest.useRealTimers();
     delete process.env.REACT_APP_ENV;
     delete process.env.REACT_APP_WALLETCONNECT_PROJECT_ID;
     jest.restoreAllMocks();
@@ -151,6 +154,37 @@ test('allows a fresh permission attempt after rejection', async () => {
     mockWallet.requestPermissions.mockRejectedValueOnce(new Error('cancelled'));
     await expect(app.getWallet()).rejects.toThrow('cancelled');
     await expect(app.getWallet()).resolves.toEqual({ address: 'account-a' });
+});
+
+test('an unresponsive wallet cannot restore an account, send or reconnect during logout', async () => {
+    jest.useFakeTimers();
+    const app = load();
+    const { opGroup } = await app.evaluateTransaction(operations, 'account-a');
+    localStorage.setItem('tezfin:wallet-storage-revision', '1');
+    mockWallet.disconnect.mockImplementationOnce(() => new Promise(() => {}));
+    const closing = app.deactivateAccount();
+    expect(app.deactivateAccount()).toBe(closing);
+    expect(localStorage.getItem('tezfin:wallet-storage-revision')).toBeNull();
+    mockEvent();
+    await expect(app.getActiveAccount()).resolves.toBeUndefined();
+    await expect(app.getWallet()).rejects.toThrow(/in progress/);
+    expect((await app.confirmTransaction(opGroup)).error).toBeDefined();
+    expect(mockSend).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(3000);
+    await closing;
+    expect(mockWallet.disconnect).toHaveBeenCalledTimes(1);
+    expect(mockWallet.requestPermissions).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('tezfin:open-wallet-picker')).toBeNull();
+});
+
+test('change wallet still schedules a fresh picker if both SDK cleanup calls fail', async () => {
+    const app = load();
+    mockWallet.disconnect.mockRejectedValueOnce(new Error('offline'));
+    mockClient.removeAllAccounts.mockRejectedValueOnce(new Error('failed cleanup'));
+    await app.deactivateAccount(true);
+    expect(mockClient.removeAllAccounts).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('tezfin:open-wallet-picker')).toBeTruthy();
+    await expect(app.getActiveAccount()).resolves.toBeUndefined();
 });
 
 
