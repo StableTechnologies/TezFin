@@ -25,7 +25,7 @@ import DisableCollateralModal from '../DisableCollateralModal';
 import questionCircleIcon from '../../assets/questionCircle.svg';
 
 // eslint-disable-next-line object-curly-newline
-import { decimalify, isBalanceBelowThreshold, formatTokenData, nFormatter, roundValue, truncateNum } from '../../util';
+import { decimalify, formatTokenData, nFormatter, roundValue, truncateNum } from '../../util';
 
 import { useStyles } from './style';
 import LightTooltip from '../Tooltip/LightTooltip';
@@ -113,13 +113,7 @@ const SuppliedTokenTable = (props) => {
                     )}
                     {suppliedData &&
                         suppliedData.map((data) =>
-                            isBalanceBelowThreshold(
-                                data.balanceUnderlying,
-                                decimals[data.title],
-                                data.visibilityThreshold,
-                            ) ? (
-                                <React.Fragment key={data.title} />
-                            ) : (
+                            (
                                 <TableRow key={data.title} onClick={(event) => handleClickMktModal(data, event)}>
                                     <TableCell>
                                         <div>

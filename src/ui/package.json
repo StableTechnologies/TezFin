@@ -61,7 +61,7 @@
   "scripts": {
     "start": "DISABLE_ESLINT_PLUGIN=true REACT_APP_ENV=dev react-app-rewired start",
     "mainnet": "DISABLE_ESLINT_PLUGIN=true react-app-rewired start",
-    "build": "tsc && react-app-rewired build",
+    "build": "tsc && GENERATE_SOURCEMAP=false react-app-rewired build && node scripts/build-asset-cache.cjs",
     "test": "react-app-rewired test",
     "eject": "react-scripts eject",
     "format": "eslint --fix src"

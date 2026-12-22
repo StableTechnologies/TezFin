@@ -63,7 +63,8 @@ const DashboardModal = (props) => {
         pendingLimitUsed,
     } = props;
 
-    const [tabValue, setTabValue] = useState('one');
+    const exit = labelTwo === 'Repay' || labelTwo === 'Withdraw';
+    const [tabValue, setTabValue] = useState(exit ? 'two' : 'one');
     const [tokenValue, setTokenValue] = useState('');
     const [limit, setLimit] = useState('');
     const [limitUsed, setLimitUsed] = useState('');
@@ -73,15 +74,26 @@ const DashboardModal = (props) => {
     const { borrowing, borrowLimit } = useSelector((state) => state.borrowComposition.borrowComposition);
 
     const tezBalance = decimalify(underlyingBalances?.XTZ, decimals.XTZ);
-    const isDisabled = !(tokenValue > 0 && address) || disabled;
+    const validAmount = /^(?:\d+\.?\d*|\.\d+)$/.test(tokenValue)
+        && new BigNumber(tokenValue).decimalPlaces() <= decimals[tokenDetails.title];
+    const isDisabled = !validAmount || !(tokenValue > 0 && address) || disabled
+        || (exit && tabValue !== 'two');
+
+    const changeAmount = (value) => {
+        const input = String(value);
+        setTokenValue(input);
+        setAmount(undecimalify(input, decimals[tokenDetails.title]));
+    };
 
     const handleTabChange = (event, newValue) => {
+        setTokenValue('');
         setTabValue(newValue);
     };
 
     useEffect(() => {
         setTokenValue('');
-    }, [close]);
+        if (exit) setTabValue('two');
+    }, [open, exit]);
 
     useEffect(() => {
         if (getProps) {
@@ -137,7 +149,7 @@ const DashboardModal = (props) => {
                 )}
                 {visibility && !collateralize ? (
                     <Box className={classes.formFieldCon}>
-                        <form className={classes.form}>
+                        <form className={classes.form} onSubmit={(event) => event.preventDefault()}>
                             <TextField
                                 id="tokenValue"
                                 type="text"
@@ -149,19 +161,18 @@ const DashboardModal = (props) => {
                                 onBlur={(e) => {
                                     e.target.placeholder = '0';
                                 }}
-                                onInput={(e) => setTokenValue(e.target.value.replace(/[^0-9.]/g, ''))}
-                                onChange={(e) => setAmount(undecimalify(e.target.value, decimals[tokenDetails.title]))}
+                                onChange={(e) => changeAmount(e.target.value)}
                                 value={tokenValue}
                                 inputProps={{
                                     className: classes.inputText,
-                                    pattern: '[0-9]+',
+                                    'aria-label': 'Amount',
                                     inputMode: 'decimal',
                                 }}
                                 className={classes.textField}
                             />
                             <Button
                                 className={classes.inputBtn}
-                                onClick={() => setTokenValue(useMaxAmount)}
+                                onClick={() => changeAmount(useMaxAmount)}
                                 disabled={!address && true}
                                 disableRipple
                             >
@@ -169,6 +180,20 @@ const DashboardModal = (props) => {
                                 {tabValue === 'two' && inputBtnTextTwo}
                             </Button>
                         </form>
+                        {tabValue === 'two' && labelTwo === 'Repay' && tokenValue
+                            && new BigNumber(tokenValue).eq(useMaxAmount) && (
+                            <Typography role="status">
+                                Max includes an allowance for interest while you sign.
+                                The pool takes only the amount owed and returns any excess XTZ.
+                            </Typography>
+                        )}
+                        {tabValue === 'two' && inputBtnTextTwo === 'Max Available' && (
+                            <Typography role="status">
+                                {Number(useMaxAmount) > 0
+                                    ? 'Only a partial withdrawal is available. The rest stays deposited.'
+                                    : 'This pool has no liquidity available for withdrawals.'}
+                            </Typography>
+                        )}
                     </Box>
                 ) : (
                     <Box className={`${classes.contentBoxOne} ${extraPadding} ${classes.borderTop0}`}>

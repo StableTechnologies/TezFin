@@ -5,7 +5,8 @@ import { decimals } from 'tezoslendingplatformjs';
 
 import { marketAction } from '../../reduxContent/market/actions';
 
-import { confirmTransaction, undecimalify, verifyTransaction } from '../../util';
+import { confirmTransaction, verifyTransaction } from '../../util';
+import { withdrawalRequest, limitedByCash } from '../../util/exitAmounts';
 import { supplyingMaxAction } from '../../util/maxAction';
 import { supplyTokenAction, withdrawTokenAction } from '../../util/modalActions';
 import { useSupplyErrorText, useWithdrawErrorText } from '../../util/modalHooks';
@@ -63,14 +64,17 @@ const SupplyModal = (props) => {
     };
 
     const withdrawToken = async () => {
-        // eslint-disable-next-line no-shadow
-        const { opGroup, error } = await withdrawTokenAction(tokenDetails, amount, true, close, setTokenText, handleOpenInitialize, protocolAddresses, publicKeyHash);
-        setOpGroup(opGroup);
-        setEvaluationError(error);
+        const request = withdrawalRequest(amount, tokenDetails);
+        if (!request) return;
+        const result = await withdrawTokenAction(
+            tokenDetails, request.amount, request.amountInUnderlying, close,
+            setTokenText, handleOpenInitialize, protocolAddresses, publicKeyHash,
+        );
+        setOpGroup(result.opGroup);
+        setEvaluationError(result.error);
     };
 
     useEffect(() => tokenText && handleOpenInitialize(), [tokenText]);
-    useEffect(() => setAmount(undecimalify(useMaxAmount, decimals[tokenDetails.title])), [useMaxAmount]);
 
     useEffect(() => {
         if (opGroup) {
@@ -164,10 +168,10 @@ const SupplyModal = (props) => {
                 visibility={true}
                 setAmount={(e) => { setAmount(e); }}
                 inputBtnTextOne = "Use Max"
-                inputBtnTextTwo = "Use Max"
+                inputBtnTextTwo={limitedByCash(tokenDetails) ? 'Max Available' : 'Use Max'}
                 useMaxAmount= {useMaxAmount}
                 errorText={(currentTab === 'one') ? buttonOne.errorText : buttonTwo.errorText}
-                disabled={(currentTab === 'one') ? buttonOne.disabled : buttonTwo.disabled}
+                disabled={currentTab !== 'two' || buttonTwo.disabled}
                 getProps={(tokenAmount, tabValue) => { setTokenValue(tokenAmount); setCurrentTab(tabValue); }}
             />
         </>

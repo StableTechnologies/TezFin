@@ -5,6 +5,7 @@ import { decimals } from 'tezoslendingplatformjs';
 import { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 
+import { repaymentError, limitedByCash } from './exitAmounts';
 import { decimalify } from './index';
 
 /**
@@ -121,8 +122,8 @@ export const useWithdrawErrorText = (tokenValue, limit, tokenDetails) => {
     useEffect(() => {
         if (new BigNumber(tokenValue).gt(new BigNumber(limit))) {
             setDisabled(true);
-            setErrorText('You cannot withdraw an amount greater than the amount you supply.');
-        } else if ((borrowing > pendingSupplyingUsdLimit) || (tokenDetails.collateral && borrowing > pendingCollateralizedUsdLimit)) {
+            setErrorText(limitedByCash(tokenDetails) ? 'This exceeds available pool liquidity.' : 'This exceeds your deposit.');
+        } else if (borrowing > 0 && ((borrowing > pendingSupplyingUsdLimit) || (tokenDetails.collateral && borrowing > pendingCollateralizedUsdLimit))) {
             setDisabled(true);
             setErrorText('You must repay your borrowed amounts before you can withdraw your funds.');
         } else {
@@ -133,7 +134,7 @@ export const useWithdrawErrorText = (tokenValue, limit, tokenDetails) => {
             setErrorText('');
             setDisabled(false);
         };
-    }, [tokenValue, limit]);
+    }, [tokenValue, limit, borrowing, pendingSupplyingUsdLimit, pendingCollateralizedUsdLimit, tokenDetails]);
 
     return { text, errorText, disabled };
 };
@@ -145,25 +146,8 @@ export const useWithdrawErrorText = (tokenValue, limit, tokenDetails) => {
  * @param limit Max amount a user is able to repay in a transaction.
  */
 export const useRepayErrorText = (tokenValue, limit, tokenDetails) => {
-    const [text, setText] = useState('Repay');
-    const [errorText, setErrorText] = useState('');
-    const [disabled, setDisabled] = useState(false);
-
-    useEffect(() => {
-        if (new BigNumber(tokenValue).multipliedBy(new BigNumber(10).pow(new BigNumber(decimals[tokenDetails.title].toString()))).gt(new BigNumber(tokenDetails.walletBalance))) {
-            return () => {
-                setErrorText('Insufficient funds for repayment.');
-                setDisabled(true);
-            };
-        }
-        return () => {
-            setText('Repay');
-            setErrorText('');
-            setDisabled(false);
-        };
-    }, [tokenValue, limit, tokenDetails]);
-
-    return { text, errorText, disabled };
+    const errorText = repaymentError(tokenValue, tokenDetails, decimals[tokenDetails.title]);
+    return { text: 'Repay', errorText, disabled: Boolean(errorText) };
 };
 
 /**

@@ -99,6 +99,12 @@ export const repayBorrowTokenAction = async (tokenDetails, amount, close, setTok
         protocolAddresses,
         publicKeyHash
     );
+    // FA1.2 uses a reset followed by an approval. Max can leave a remainder,
+    // so finish with a fresh reset in the same atomic group. FA2 already
+    // removes its operator in the SDK.
+    const reset = repayBorrow.find((op) => op.parameters?.entrypoint === 'approve'
+        && op.parameters.value?.args?.[1]?.int === '0');
+    if (reset) repayBorrow.push({ ...reset });
     return evaluateTransaction(repayBorrow);
 };
 

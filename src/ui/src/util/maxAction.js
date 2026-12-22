@@ -2,6 +2,7 @@
 import { BigNumber } from 'bignumber.js';
 import { decimals } from 'tezoslendingplatformjs';
 
+import { withdrawalLimit, repaymentLimit } from './exitAmounts';
 import { decimalify } from './index';
 
 /**
@@ -37,7 +38,7 @@ export const supplyingMaxAction = (tabValue, tokenDetails, setMaxAmount) => {
     if (tabValue === 'two') {
         setMaxAmount(
             decimalify(
-                tokenDetails.balanceUnderlying.toString(),
+                withdrawalLimit(tokenDetails).toFixed(0),
                 decimals[tokenDetails.title],
                 decimals[tokenDetails.title],
             ),
@@ -63,11 +64,10 @@ export const borrowingMaxAction = (tabValue, tokenDetails, borrowLimit, setMaxAm
         );
         limit >= 0 ? setMaxAmount(limit) : setMaxAmount(0);
     }
-    // TODO: calculate the max value to repay properly.
     if (tabValue === 'two') {
         setMaxAmount(
             decimalify(
-                tokenDetails.outstandingLoan.toString(),
+                repaymentLimit(tokenDetails).toFixed(0),
                 decimals[tokenDetails.title],
                 decimals[tokenDetails.title],
             ),
