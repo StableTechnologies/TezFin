@@ -7,7 +7,7 @@ import { useDispatch, useSelector } from 'react-redux';
 
 import { marketAction } from '../../reduxContent/market/actions';
 
-import { confirmTransaction, undecimalify, verifyTransaction } from '../../util';
+import { confirmTransaction, verifyTransaction } from '../../util';
 import { borrowingMaxAction } from '../../util/maxAction';
 import { borrowTokenAction, repayBorrowTokenAction } from '../../util/modalActions';
 import { useBorrowErrorText, useRepayErrorText } from '../../util/modalHooks';
@@ -75,7 +75,6 @@ const BorrowModal = (props) => {
         setEvaluationError(error);
     };
 
-    console.log('acc', account.underlyingBalances[tokenDetails.assetType].value.toString());
     const repayBorrowToken = async () => {
         // eslint-disable-next-line no-shadow
         const { opGroup, error } = await repayBorrowTokenAction(
@@ -92,7 +91,6 @@ const BorrowModal = (props) => {
     };
 
     useEffect(() => tokenText && handleOpenInitialize(), [tokenText]);
-    useEffect(() => setAmount(undecimalify(useMaxAmount, decimals[tokenDetails.title])), [useMaxAmount]);
 
     useEffect(() => {
         if (opGroup) {
@@ -232,7 +230,7 @@ const BorrowModal = (props) => {
                 inputBtnTextTwo="Use Max"
                 useMaxAmount={useMaxAmount}
                 errorText={currentTab === 'one' ? buttonOne.errorText : buttonTwo.errorText}
-                disabled={currentTab === 'one' ? true : buttonTwo.disabled}
+                disabled={currentTab !== 'two' || buttonTwo.disabled}
                 pendingLimit={pendingLimit}
                 pendingLimitUsed={pendingLimitUsed}
                 getProps={(tokenAmount, tabValue) => {

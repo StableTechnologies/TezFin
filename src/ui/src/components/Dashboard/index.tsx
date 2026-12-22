@@ -28,10 +28,10 @@ const Dashboard = () => {
         if (!markets) {
             return;
         }
-        dispatch(allMarketAction(account, markets));
+        const updated = dispatch(allMarketAction(account, markets));
 
-        dispatch(suppliedMarketAction(allMarkets));
-        dispatch(borrowedMarketAction(allMarkets));
+        dispatch(suppliedMarketAction(updated));
+        dispatch(borrowedMarketAction(updated));
     }, [dispatch, account, markets]);
 
     return (

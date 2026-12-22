@@ -1,3 +1,4 @@
+jest.mock('./estimateGroup', () => ({ estimateGroup: async (rpc, group) => group }));
 let mockActive;
 let mockEvent;
 const mockClientConstructor = jest.fn();
@@ -40,7 +41,7 @@ test('requests mainnet permissions without a custom RPC', async () => {
 });
 test('preserves Conseil preparation, submission and confirmation', async () => {
     const { opGroup } = await app.evaluateTransaction(operations);
-    expect(mockWriter.prepareOperationGroup).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ publicKeyHash: 'tz1-account-a', publicKey: 'public-key' }), 12, operations, true);
+    expect(mockWriter.prepareOperationGroup).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ publicKeyHash: 'tz1-account-a', publicKey: 'public-key' }), 12, operations, false);
     const { response } = await app.confirmTransaction(opGroup);
     expect(mockClient.requestOperation).toHaveBeenCalledWith({ operationDetails: operations });
     expect((await app.verifyTransaction(response)).confirm).toBeDefined();

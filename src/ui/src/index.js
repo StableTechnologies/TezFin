@@ -20,3 +20,8 @@ prepareWalletStorage().then(() => import('./AppBootstrap')).catch(() => {
         </div>
     </main>, root);
 });
+
+if (process.env.NODE_ENV === 'production' && 'serviceWorker' in navigator) {
+    // Cache only fingerprinted assets. Storage restrictions must never block the app.
+    navigator.serviceWorker.register('/asset-cache.js').catch(() => {});
+}

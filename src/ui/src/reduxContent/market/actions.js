@@ -26,15 +26,22 @@ export const marketAction = (comptroller, protocolAddresses, server) => async (d
  * @returns market details
  */
 export const allMarketAction = (account, markets) => (dispatch) => {
-    const marketTokens = [...tokens];
+    const marketTokens = tokens.filter((token) => markets[token.assetType]).map((token) => ({ ...token }));
     const walletBalance = account.underlyingBalances || [];
     const suppliedMarket = TezosLendingPlatform.getSuppliedMarkets(account, markets);
     const borrowedMarket = TezosLendingPlatform.getBorrowedMarkets(account, markets);
 
     marketTokens.map((token) => {
         if (Object.keys(markets).length > 0 && markets.hasOwnProperty(token.assetType)) {
-            token.supply = { ...suppliedMarket[token.assetType] };
-            token.borrow = { ...borrowedMarket[token.assetType] };
+            token.supply = {
+                ...suppliedMarket[token.assetType],
+                shares: account.marketBalances?.[token.assetType]?.supplyBalanceUnderlying?.toString(),
+                poolCash: markets[token.assetType].storage.currentCash.toString(),
+            };
+            token.borrow = {
+                ...borrowedMarket[token.assetType],
+                maxBlockRate: markets[token.assetType].storage.borrow.borrowRateMaxMantissa.toString(),
+            };
             token.usdPrice = new BigNumber(markets[token.assetType].currentPrice.toString())
                 .div(new BigNumber(10).pow(new BigNumber(6)))
                 .toFixed(4);
@@ -55,6 +62,7 @@ export const allMarketAction = (account, markets) => (dispatch) => {
         return marketTokens;
     });
     dispatch({ type: GET_ALL_MARKET_DATA, payload: marketTokens });
+    return marketTokens;
 };
 
 /**

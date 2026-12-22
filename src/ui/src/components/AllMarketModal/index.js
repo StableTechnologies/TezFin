@@ -7,7 +7,7 @@ import { decimals } from 'tezoslendingplatformjs';
 import { marketAction } from '../../reduxContent/market/actions';
 
 import { supplyTokenAction, borrowTokenAction } from '../../util/modalActions';
-import { confirmTransaction, undecimalify, verifyTransaction } from '../../util';
+import { confirmTransaction, verifyTransaction } from '../../util';
 import { marketsMaxAction } from '../../util/maxAction';
 import { useBorrowErrorText, useSupplyErrorText } from '../../util/modalHooks';
 
@@ -76,7 +76,6 @@ const AllMarketModal = (props) => {
     };
 
     useEffect(() => tokenText && handleOpenInitialize(), [tokenText]);
-    useEffect(() => setAmount(undecimalify(useMaxAmount, decimals[tokenDetails.title])), [useMaxAmount]);
 
     useEffect(() => {
         if (opGroup) {

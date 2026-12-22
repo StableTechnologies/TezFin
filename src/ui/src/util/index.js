@@ -3,6 +3,7 @@ import { KeyStoreCurve, KeyStoreType, TezosNodeReader, TezosNodeWriter } from 'c
 import { BigNumber } from 'bignumber.js';
 import { DAppClient } from '@ecadlabs/beacon-dapp';
 import bigInt from 'big-integer';
+import { estimateGroup } from './estimateGroup';
 import createWalletSession from './walletSession';
 import { TezosLendingPlatform } from 'tezoslendingplatformjs';
 
@@ -83,16 +84,11 @@ export const evaluateTransaction = async (operations) => {
         };
 
         const counter = await TezosNodeReader.getCounterForAccount(config.infra.tezosNode, address);
-        
-        console.log("operation", operations);
-        const opGroup = await TezosNodeWriter.prepareOperationGroup(
-            config.infra.tezosNode,
-            keyStore,
-            counter,
-            operations,
-            true,
+        const group = await TezosNodeWriter.prepareOperationGroup(
+            config.infra.tezosNode, keyStore, counter, operations, false,
         );
-        
+        await walletSession.assertCurrent(session);
+        const opGroup = await estimateGroup(config.infra.tezosNode, group);
         await walletSession.assertCurrent(session);
         preparedSessions.set(opGroup, session);
         return { opGroup };
@@ -141,7 +137,7 @@ export const verifyTransaction = async ({ response, head }) => {
             groupid,
             15,
         ).then((res) => {
-            if (res.contents[0].metadata.operation_result.status === 'applied') {
+            if (res.contents.length && res.contents.every((op) => op.metadata?.operation_result?.status === 'applied')) {
                 return res;
             }
             throw new Error('operation status not applied');
@@ -187,7 +183,7 @@ export const undecimalify = (val, decimals) => {
  * Format token data for display in the market table.
  */
 export function formatTokenData(data) {
-    const filtered = data.filter((i) => bigInt(i.balanceUnderlying).gt(0));
+    const filtered = data.filter((i) => new BigNumber(i.balanceUnderlying?.toString() || 0).gte(1));
     return filtered;
 }
 
