@@ -11,6 +11,7 @@ jest.mock('./util/modalActions', () => ({
     repayBorrowTokenAction: jest.fn(),
     withdrawTokenAction: jest.fn()
 }));
+jest.mock('@ecadlabs/beacon-dapp', () => ({ defaultEventCallbacks: { OPERATION_REQUEST_SENT: jest.fn() } }));
 jest.mock('@taquito/beacon-wallet', () => ({
     BeaconWallet: class { constructor() { this.client = { subscribeToEvent: jest.fn() }; } }
 }));

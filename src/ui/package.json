@@ -3,10 +3,12 @@
   "version": "0.2.0",
   "private": true,
   "engines": {
-    "node": "22.x"
+    "node": ">=22.24.0 <23"
   },
   "dependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
+    "@ecadlabs/beacon-dapp": "4.9.0-ecad",
+    "@ecadlabs/beacon-types": "4.9.0-ecad",
     "@emotion/react": "^11.4.1",
     "@emotion/styled": "^11.3.0",
     "@mui/core": "^5.0.0-alpha.54",
@@ -14,9 +16,9 @@
     "@mui/material": "^5.0.1",
     "@mui/styles": "^5.0.1",
     "@mui/system": "^5.8.2",
-    "@taquito/beacon-wallet": "25.1.1",
-    "@taquito/taquito": "25.1.1",
-    "@taquito/utils": "25.1.1",
+    "@taquito/beacon-wallet": "25.2.0",
+    "@taquito/taquito": "25.2.0",
+    "@taquito/utils": "25.2.0",
     "@testing-library/jest-dom": "^5.14.1",
     "@testing-library/react": "^11.2.7",
     "@testing-library/user-event": "^12.8.3",
@@ -34,8 +36,7 @@
     "redux": "^4.1.2",
     "redux-thunk": "^2.3.0",
     "tezoslendingplatformjs": "../util/",
-    "web-vitals": "^1.1.2",
-    "@ecadlabs/beacon-types": "4.8.5-ecad"
+    "web-vitals": "^1.1.2"
   },
   "devDependencies": {
     "@types/node": "^16.11.10",
@@ -65,7 +66,7 @@
     "previewnet": "DISABLE_ESLINT_PLUGIN=true REACT_APP_ENV=tezosx-previewnet react-app-rewired start",
     "start:etherlink-mainnet": "REACT_APP_ENV=etherlink-mainnet react-app-rewired start",
     "start:etherlink-shadownet": "REACT_APP_ENV=etherlink-shadownet react-app-rewired start",
-    "build": "tsc && react-app-rewired build",
+    "build": "tsc && GENERATE_SOURCEMAP=false react-app-rewired build && node scripts/build-asset-cache.cjs",
     "build:etherlink-mainnet": "REACT_APP_ENV=etherlink-mainnet npm run build",
     "build:etherlink-shadownet": "REACT_APP_ENV=etherlink-shadownet npm run build",
     "test": "react-app-rewired test",
@@ -145,6 +146,9 @@
     },
     "query-string": {
       "decode-uri-component": "0.5.1"
+    },
+    "sockjs@0.3.24": {
+      "websocket-driver": "0.8.3"
     }
   }
 }

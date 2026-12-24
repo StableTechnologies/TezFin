@@ -23,6 +23,7 @@ const ErrorModal = (props) => {
             title={
                 <>
                     {(errType === 'error' && error) && (error.title || 'Transaction Failed')}
+                    {errType === 'confirmError' && 'Confirmation Unavailable'}
                     {errType === 'evaluationError' && ('Construction Failed')}
                 </>
             }
@@ -30,7 +31,12 @@ const ErrorModal = (props) => {
             tokenText={
                 <>
                     {(errType === 'error' && error) && (error.description || error.message || `could not ${tokenText} ${token} token`)}
-                    {(errType === 'confirmError') && (error?.message || 'Could not confirm transaction completion on chain.')}
+                    {errType === 'confirmError' && (
+                        <>
+                            {error?.message && <span>{error.message}<br /></span>}
+                            Check your wallet activity before retrying. The transaction may already be on chain.
+                        </>
+                    )}
                     {(errType === 'evaluationError') && (error?.message || 'Could not construct operation.')}
                 </>
             }

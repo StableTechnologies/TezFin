@@ -25,6 +25,7 @@ const mockToolkit = {
     wallet: { batch: jest.fn(() => ({ send: mockSend })) }
 };
 const mockWalletConstructor = jest.fn(() => mockWallet);
+jest.mock('@ecadlabs/beacon-dapp', () => ({ defaultEventCallbacks: { OPERATION_REQUEST_SENT: jest.fn() } }));
 jest.mock('@taquito/beacon-wallet', () => ({
     BeaconWallet: function Wallet(...args) { return mockWalletConstructor(...args); }
 }));
@@ -40,6 +41,8 @@ const load = (environment = 'mainnet') => {
 const operations = [{ to: 'contract', amount: 1 }];
 beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
     mockClient.getActiveAccount.mockImplementation(async () => mockActive);
     mockClient.subscribeToEvent.mockImplementation(async (event, callback) => { mockEvent = callback; });
     mockClient.removeAllAccounts.mockImplementation(async () => { mockActive = undefined; });
@@ -52,7 +55,30 @@ beforeEach(() => {
     mockWallet.requestPermissions.mockResolvedValue(undefined);
     global.fetch = jest.fn(async () => ({ ok: true, json: async () => 'NetXtLrzvQDobza' }));
 });
-afterEach(() => { delete process.env.REACT_APP_ENV; global.fetch = originalFetch; });
+afterEach(() => {
+    jest.useRealTimers();
+    global.fetch = originalFetch;
+    delete process.env.REACT_APP_ENV;
+    delete process.env.REACT_APP_WALLETCONNECT_PROJECT_ID;
+    jest.restoreAllMocks();
+});
+
+test('iPhone defers opening the wallet and honors an optional public WalletConnect ID', () => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone) Version/18.0 Safari');
+    process.env.REACT_APP_WALLETCONNECT_PROJECT_ID = ' public-id ';
+    load();
+    expect(mockWalletConstructor.mock.calls[0][0]).toMatchObject({
+        enableAppSwitching: false,
+        walletConnectOptions: { projectId: 'public-id' },
+        eventHandlers: { OPERATION_REQUEST_SENT: { handler: expect.any(Function) } }
+    });
+});
+
+test('without a project ID the SDK keeps its default connection options', () => {
+    process.env.REACT_APP_WALLETCONNECT_PROJECT_ID = ' ';
+    load();
+    expect(mockWalletConstructor.mock.calls[0][0]).not.toHaveProperty('walletConnectOptions');
+});
 
 test.each(['mainnet', 'shadownet'])('%s permissions omit a custom RPC for mobile wallets', async (type) => {
     const app = load(type);
@@ -152,6 +178,38 @@ test('allows a fresh permission attempt after rejection', async () => {
     await expect(app.getWallet()).resolves.toEqual({ address: ADDRESS_A });
 });
 
+test('an unresponsive wallet cannot restore an account, send or reconnect during logout', async () => {
+    jest.useFakeTimers();
+    const app = load();
+    const { opGroup } = await app.evaluateTransaction(operations, ADDRESS_A);
+    expect(opGroup).toBeDefined();
+    localStorage.setItem('tezfin:wallet-storage-revision', '1');
+    mockWallet.disconnect.mockImplementationOnce(() => new Promise(() => {}));
+    const closing = app.deactivateAccount();
+    expect(app.deactivateAccount()).toBe(closing);
+    expect(localStorage.getItem('tezfin:wallet-storage-revision')).toBeNull();
+    mockEvent();
+    await expect(app.getActiveAccount()).resolves.toBeUndefined();
+    await expect(app.getWallet()).rejects.toThrow(/in progress/);
+    expect((await app.confirmTransaction(opGroup)).error).toBeDefined();
+    expect(mockSend).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(3000);
+    await closing;
+    expect(mockWallet.disconnect).toHaveBeenCalledTimes(1);
+    expect(mockWallet.requestPermissions).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('tezfin:open-wallet-picker')).toBeNull();
+});
+
+test('change wallet still schedules a fresh picker if both SDK cleanup calls fail', async () => {
+    const app = load();
+    mockWallet.disconnect.mockRejectedValueOnce(new Error('offline'));
+    mockClient.removeAllAccounts.mockRejectedValueOnce(new Error('failed cleanup'));
+    await app.deactivateAccount(true);
+    expect(mockClient.removeAllAccounts).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('tezfin:open-wallet-picker')).toBeTruthy();
+    await expect(app.getActiveAccount()).resolves.toBeUndefined();
+});
+
 
 test('rechecks the session after Taquito mapping and its final head RPC read', async () => {
     const app = load();
@@ -210,4 +268,16 @@ test('a late L2 RPC network change is rejected immediately before handing operat
     const result = await app.confirmTransaction(opGroup);
     expect(result.error.message).toContain('Wrong Michelson network');
     expect(mockWallet.sendOperations).not.toHaveBeenCalled();
+});
+
+test('disconnect during the L2 chain check prevents a late wallet prompt', async () => {
+    const app = load('etherlink-shadownet');
+    let finish;
+    global.fetch.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const connecting = app.getWallet();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    await app.deactivateAccount();
+    finish({ ok: true, json: async () => 'NetXtLrzvQDobza' });
+    await expect(connecting).rejects.toThrow('disconnect');
+    expect(mockWallet.requestPermissions).not.toHaveBeenCalled();
 });

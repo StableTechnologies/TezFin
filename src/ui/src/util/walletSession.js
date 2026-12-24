@@ -3,6 +3,7 @@ import { validateKeyHash, ValidationResult } from '@taquito/utils';
 /** Keep UI requests and prepared operations tied to one wallet session. */
 const createWalletSession = (client, network) => {
     let generation = 0;
+    let closed = false;
     const listeners = new Set();
     const invalidate = () => {
         generation += 1;
@@ -19,7 +20,13 @@ const createWalletSession = (client, network) => {
         ));
     const read = async () => {
         await ready;
+        if (closed) {
+            return undefined;
+        }
         const account = await client.getActiveAccount();
+        if (closed) {
+            return undefined;
+        }
         if (account && (typeof account.address !== 'string'
             || validateKeyHash(account.address) !== ValidationResult.VALID)) {
             throw new Error('Connect a Tezos wallet with a valid implicit tz address. An EVM address or contract alias is not a TezFin user account.');
@@ -49,6 +56,13 @@ const createWalletSession = (client, network) => {
     return {
         capture,
         invalidate,
+        isClosed: () => closed,
+        close() {
+            // SDK events and reads can finish after logout starts. Only a new
+            // client on a freshly prepared page may display an account again.
+            closed = true;
+            invalidate();
+        },
         getAddress: async () => {
             const account = await read();
             return account && matchesNetwork(account) ? account.address : undefined;

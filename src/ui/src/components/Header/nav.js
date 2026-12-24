@@ -2,7 +2,7 @@
 /* eslint-disable no-undef */
 /* eslint-disable no-shadow */
 /* eslint-disable no-use-before-define */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 
 import Grid from '@mui/material/Grid';
@@ -17,7 +17,10 @@ import CopyIcon from '../../assets/copyIcon.svg';
 import DisconnectIcon from '../../assets/disconnectIcon.svg';
 import ExchangeIcon from '../../assets/exchangeIcon.svg';
 
-import { shorten, getWallet, deactivateAccount } from '../../util';
+import {
+    shorten, getWallet, deactivateAccount, retireWallet
+} from '../../util';
+import { hasSavedWallet, takePickerRequest, watchWalletReset } from '../../util/walletStorage';
 import { disconnectWalletAction } from '../../reduxContent/addWallet/actions';
 
 import { useStyles } from './style';
@@ -26,34 +29,63 @@ const Nav = () => {
     const classes = useStyles();
     const dispatch = useDispatch();
     const trigger = useScrollTrigger({ disableHysteresis: true, threshold: 0 });
-    const [tezAccount, setTezAccount] = useState('');
     const [openPopover, setPopover] = useState(null);
     const [walletError, setWalletError] = useState('');
+    const [busy, setBusy] = useState('');
+    const [failed, setFailed] = useState(false);
+    const pending = useRef(false);
+    const { address: tezAccount } = useSelector((state) => state.addWallet.account);
 
-    const { address } = useSelector((state) => state.addWallet.account);
-
-    const addWallet = async () => {
+    const walletAction = async (action) => {
+        if (pending.current) {
+            return;
+        }
+        pending.current = true;
         setWalletError('');
+        setPopover(null);
+        const reset = action !== 'connect' || hasSavedWallet();
+        if (reset) {
+            setBusy(action === 'disconnect' ? 'Disconnecting…' : 'Resetting Connection…');
+            dispatch(disconnectWalletAction());
+            try {
+                await deactivateAccount(action !== 'disconnect');
+                window.location.reload();
+            } catch (error) {
+                setFailed(true);
+            }
+            return;
+        }
+        setBusy('Connecting…');
         try {
             await getWallet();
         } catch (error) {
-            setWalletError(error.message);
+            // Beacon handles user cancellations in its own dialog.
+            if (error?.errorType !== 'ABORTED_ERROR') {
+                setWalletError(error?.message || 'Could not connect to the wallet.');
+            }
+        } finally {
+            pending.current = false;
+            setBusy('');
         }
-    };
-
-    const disconnectWallet = async () => {
-        setPopover(null);
-        await deactivateAccount();
-        dispatch(disconnectWalletAction());
     };
 
     const open = Boolean(openPopover);
     const id = open ? 'connected-wallet-popover' : undefined;
 
     useEffect(() => {
-        setTezAccount(address);
         setPopover(null);
-    }, [address]);
+    }, [tezAccount]);
+
+    useEffect(() => {
+        if (takePickerRequest() && !hasSavedWallet()) {
+            walletAction('connect');
+        }
+        return watchWalletReset(() => {
+            retireWallet();
+            dispatch(disconnectWalletAction());
+            window.location.reload();
+        });
+    }, []);
 
     return (
         <AppBar position="sticky" elevation={trigger ? 4 : 0}>
@@ -65,12 +97,14 @@ const Nav = () => {
                     <Button
                         className={`${classes.wallet} ${tezAccount ? classes.connectedWallet : classes.defaultWallet}`}
                         onClick={(e) => {
-                            tezAccount ? setPopover(e.currentTarget) : addWallet();
+                            tezAccount ? setPopover(e.currentTarget) : walletAction('connect');
                         }}
+                        disabled={Boolean(busy)}
                         disableRipple
                     >
-                        {(tezAccount && shorten(6, 6, tezAccount)) || 'Connect Wallet'}
+                        {busy || (tezAccount && shorten(6, 6, tezAccount)) || 'Connect Wallet'}
                     </Button>
+                    {failed && <span role="alert">Allow site storage and reload TezFin to finish disconnecting.</span>}
                     <Popover
                         id={id}
                         open={open}
@@ -91,20 +125,14 @@ const Nav = () => {
                             <img src={CopyIcon} alt="copy icon" className={classes.popoverImg} />
                         </Button>
                         <Button
-                            onClick={() => {
-                                addWallet();
-                                setPopover(null);
-                            }}
+                            onClick={() => walletAction('change')}
                             className={classes.popoverBtn}
                             disableRipple
                         >
                             <img src={ExchangeIcon} alt="change icon" className={classes.popoverImg} /> Change Wallet
                         </Button>
                         <Button
-                            onClick={() => {
-                                disconnectWallet();
-                                setPopover(null);
-                            }}
+                            onClick={() => walletAction('disconnect')}
                             className={classes.popoverBtn}
                             disableRipple
                         >

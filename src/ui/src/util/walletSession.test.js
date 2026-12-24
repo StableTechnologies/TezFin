@@ -92,3 +92,22 @@ test('rejects a session that changes while reading storage', async () => {
     client.getActiveAccount.mockImplementation(async () => { emit(); return active; });
     await expect(session.capture()).rejects.toThrow();
 });
+
+test('closing a session discards a slow account read and ignores late wallet events', async () => {
+    let finish;
+    const started = new Promise((resolve) => {
+        client.getActiveAccount.mockImplementationOnce(() => new Promise((done) => {
+            finish = done;
+            resolve();
+        }));
+    });
+    const reading = session.getAddress();
+    await started;
+    session.close();
+    finish(active);
+    emit();
+    await expect(reading).resolves.toBeUndefined();
+    await expect(session.getAddress()).resolves.toBeUndefined();
+    await expect(session.capture()).rejects.toThrow();
+    expect(client.getActiveAccount).toHaveBeenCalledTimes(1);
+});

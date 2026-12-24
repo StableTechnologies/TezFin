@@ -1,19 +1,32 @@
+/* eslint-env browser */
 import { TezosToolkit, OpKind } from '@taquito/taquito';
 import { BeaconWallet } from '@taquito/beacon-wallet';
+import { defaultEventCallbacks } from '@ecadlabs/beacon-dapp';
 import BigNumber from 'bignumber.js';
 import bigInt from 'big-integer';
 import createWalletSession from './walletSession';
 import {
     getNetworkConfig, getBeaconNetwork, assertConfiguredNetwork, isEtherlinkProfile
 } from '../networkConfig';
+import createWalletHandoff from './walletHandoff';
+import { markWalletStorageStale, scheduleWalletReset } from './walletStorage';
 
 const config = getNetworkConfig();
 
 const Tezos = new TezosToolkit(config.infra.tezosNode);
 const beaconNetwork = getBeaconNetwork(config);
-const wallet = new BeaconWallet({ name: config.dappName, network: beaconNetwork });
+const handoff = createWalletHandoff(navigator.userAgent, defaultEventCallbacks.OPERATION_REQUEST_SENT);
+const projectId = process.env.REACT_APP_WALLETCONNECT_PROJECT_ID?.trim();
+const wallet = new BeaconWallet({
+    name: config.dappName,
+    network: beaconNetwork,
+    ...handoff.options,
+    ...(projectId && { walletConnectOptions: { projectId } })
+});
+export const subscribeToHandoff = handoff.subscribe;
 Tezos.setWalletProvider(wallet);
 const walletSession = createWalletSession(wallet.client, beaconNetwork);
+walletSession.subscribe(handoff.invalidate);
 const preparedSessions = new WeakMap();
 export const subscribeToWalletChanges = walletSession.subscribe;
 export const captureWalletSession = walletSession.capture;
@@ -26,7 +39,7 @@ const createBatch = (operations, session) => {
     provider.sendOperations = async (params) => {
         await assertConfiguredNetwork(config);
         await walletSession.assertCurrent(session);
-        return wallet.sendOperations(params);
+        return handoff.send(wallet, session.address, params);
     };
     const toolkit = new TezosToolkit(config.infra.tezosNode);
     toolkit.setWalletProvider(provider);
@@ -43,25 +56,44 @@ const createBatch = (operations, session) => {
  */
 export const shorten = (first, last, str) => `${str.substring(0, first)}...${str.substring(str.length - last)}`;
 
-/**
- * This function lets a user to connect to a tezos wallet.
- *
- * @returns clients
- */
+let disconnecting;
 export const getWallet = async () => {
-    await assertConfiguredNetwork(config);
+    if (isEtherlinkProfile(config.infra.network) && !walletSession.isClosed()) {
+        await assertConfiguredNetwork(config);
+    }
+    // A disconnect can retire the client while the chain ID is being checked.
+    if (walletSession.isClosed()) {
+        throw new Error('Wallet disconnect is in progress.');
+    }
     await wallet.requestPermissions();
     const { address } = await walletSession.capture();
     return { address };
 };
 
-/**
- * This function let's a user disconnects from an account.
- */
-export const deactivateAccount = async () => {
-    walletSession.invalidate();
-    await wallet.disconnect();
-    await wallet.client.removeAllAccounts();
+export const retireWallet = walletSession.close;
+
+// Give the SDK a chance to notify the peer, but an unreachable wallet must
+// never keep this browser signed in. Local cleanup runs before the next boot.
+const disconnectPeer = async () => {
+    try {
+        await wallet.disconnect();
+    } finally {
+        await wallet.client.removeAllAccounts();
+    }
+};
+
+export const deactivateAccount = (openPicker = false) => {
+    if (!disconnecting) {
+        retireWallet();
+        // Closing Safari while waiting for the peer must still sign this tab out.
+        markWalletStorageStale();
+        let timer;
+        const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 3000); });
+        disconnecting = Promise.race([disconnectPeer().catch(() => undefined), timeout])
+            .finally(() => clearTimeout(timer))
+            .then(() => scheduleWalletReset(openPicker));
+    }
+    return disconnecting;
 };
 
 /**

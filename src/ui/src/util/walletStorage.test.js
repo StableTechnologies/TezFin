@@ -8,6 +8,7 @@ const load = () => {
 };
 beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     requests = [];
     let pending = Promise.resolve();
     Object.defineProperty(navigator, "locks", {
@@ -119,4 +120,44 @@ test("an unsupported browser does not erase state or proceed", async () => {
     await expect(load().prepareWalletStorage()).rejects.toThrow("updated browser");
     expect(localStorage.getItem(StorageKey.ACTIVE_ACCOUNT)).toBe("old-account");
     expect(localStorage.getItem(revisionKey)).toBeNull();
+});
+
+test.each([false, true])("disconnect purges a restored pairing before boot, open picker %s", async (change) => {
+    const previous = load();
+    localStorage.setItem(revisionKey, "1");
+    localStorage.setItem(StorageKey.LAST_SELECTED_WALLET, '{"name":"Kukai Wallet"}');
+    localStorage.setItem(StorageKey.ACTIVE_ACCOUNT, "old");
+    localStorage.setItem("WALLETCONNECT_DEEPLINK_CHOICE", "kukai://");
+    localStorage.setItem("wc@2:client:0.3:session", "old-session");
+    localStorage.setItem("display", "keep");
+    await previous.prepareWalletStorage();
+    expect(previous.hasSavedWallet()).toBe(true);
+    previous.scheduleWalletReset(change);
+    const next = load();
+    const preparing = next.prepareWalletStorage();
+    await flush();
+    expect(requests).toHaveLength(1);
+    requests[0].onsuccess();
+    await flush();
+    requests[1].onsuccess();
+    await preparing;
+    expect(next.hasSavedWallet()).toBe(false);
+    expect(next.takePickerRequest()).toBe(change);
+    expect(next.takePickerRequest()).toBe(false);
+    expect(localStorage.getItem("WALLETCONNECT_DEEPLINK_CHOICE")).toBeNull();
+    expect(localStorage.getItem("display")).toBe("keep");
+});
+
+test("an older tab notices a reset when it resumes, ignoring unrelated preferences", () => {
+    const page = load();
+    const retired = jest.fn();
+    const stop = page.watchWalletReset(retired);
+    window.dispatchEvent(new StorageEvent("storage", { key: "preference" }));
+    expect(retired).not.toHaveBeenCalled();
+    page.scheduleWalletReset();
+    window.dispatchEvent(new Event("pageshow"));
+    expect(retired).toHaveBeenCalledTimes(1);
+    stop();
+    window.dispatchEvent(new Event("pageshow"));
+    expect(retired).toHaveBeenCalledTimes(1);
 });
