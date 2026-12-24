@@ -8,6 +8,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import Grid from '@mui/material/Grid';
 import Popover from '@mui/material/Popover';
 import Button from '@mui/material/Button';
+import Alert from '@mui/material/Alert';
 
 import AppBar from '@mui/material/AppBar';
 import useScrollTrigger from '@mui/material/useScrollTrigger';
@@ -29,6 +30,7 @@ const Nav = () => {
     const dispatch = useDispatch();
     const trigger = useScrollTrigger({ disableHysteresis: true, threshold: 0 });
     const [openPopover, setPopover] = useState(null);
+    const [walletError, setWalletError] = useState('');
     const [busy, setBusy] = useState('');
     const [failed, setFailed] = useState(false);
     const pending = useRef(false);
@@ -39,6 +41,7 @@ const Nav = () => {
             return;
         }
         pending.current = true;
+        setWalletError('');
         setPopover(null);
         const reset = action !== 'connect' || hasSavedWallet();
         if (reset) {
@@ -56,7 +59,10 @@ const Nav = () => {
         try {
             await getWallet();
         } catch (error) {
-            // Beacon displays cancellation and rejection in its own dialog.
+            // Beacon handles user cancellations in its own dialog.
+            if (error?.errorType !== 'ABORTED_ERROR') {
+                setWalletError(error?.message || 'Could not connect to the wallet.');
+            }
         } finally {
             pending.current = false;
             setBusy('');
@@ -136,6 +142,7 @@ const Nav = () => {
                     </Popover>
                 </Grid>
             </Grid>
+            {walletError && <Alert severity="error" onClose={() => setWalletError('')}>{walletError}</Alert>}
         </AppBar>
     );
 };

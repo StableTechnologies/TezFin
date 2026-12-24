@@ -1,0 +1,42 @@
+{
+  "previewnet": {
+    "manifestFile": "deploy.json",
+    "isMainnet": false
+  },
+  "mainnet": {
+    "manifestFile": "deploy.mainnet.json",
+    "chainId": "NetXdQprcVkpaWU",
+    "isMainnet": true
+  },
+  "shadownet": {
+    "manifestFile": "deploy.shadownet.json",
+    "chainId": "NetXsqzbfFenSTS",
+    "isMainnet": false
+  },
+  "etherlink-mainnet": {
+    "manifestFile": "deploy.etherlink-mainnet.json",
+    "networkProfile": "etherlink-mainnet",
+    "chainId": "NetXohUVN5QWR4f",
+    "isMainnet": true,
+    "tezosNode": "https://michelson.etherlink.mainnet.octez.io",
+    "evmNode": "https://node.mainnet.etherlink.com",
+    "evmChainId": 42793,
+    "michelsonExplorer": "https://etherlink.tzkt.io",
+    "evmExplorer": "https://explorer.etherlink.com",
+    "pythCore": "0x2880aB155794e7179c9eE2e38200202908C17B43",
+    "blockTimeMs": 1000
+  },
+  "etherlink-shadownet": {
+    "manifestFile": "deploy.etherlink-shadownet.json",
+    "networkProfile": "etherlink-shadownet",
+    "chainId": "NetXtLrzvQDobza",
+    "isMainnet": false,
+    "tezosNode": "https://michelson.etherlink.shadownet.octez.io",
+    "evmNode": "https://node.shadownet.etherlink.com",
+    "evmChainId": 127823,
+    "michelsonExplorer": "https://shadownet.etherlink.tzkt.io",
+    "evmExplorer": "https://shadownet.explorer.etherlink.com",
+    "pythCore": "0xf77705A55aA859A80f60b8d8C4A03D7f69D2D7Ba",
+    "blockTimeMs": 5500
+  }
+}

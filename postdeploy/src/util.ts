@@ -37,6 +37,7 @@ import log, { LogLevelDesc } from "loglevel";
 import { JSONPath } from "jsonpath-plus";
 import fetch from "node-fetch";
 import fs from "fs";
+import { assertLegacyPostdeployNetwork } from "./network";
 
 export async function initConseil() {
   log.setLevel(config.loglevel as LogLevelDesc);
@@ -50,6 +51,7 @@ export async function initKeystore(keystoreConfig: any = undefined): Promise<{
   keystore: KeyStore;
   signer: Signer;
 }> {
+  await assertLegacyPostdeployNetwork(config.tezosNode);
   log.debug(`Reading faucet wallet file`);
   // const keystoreJSON = JSON.parse(fs.readFileSync(config.keystorePath, 'utf8'));
   if (keystoreConfig == null) {
@@ -161,6 +163,7 @@ export async function statOperation(result) {
 }
 
 export async function parseProtocolAddress(path: string) {
+  await assertLegacyPostdeployNetwork(config.tezosNode);
   const protocolAddressesJSON = JSON.parse(fs.readFileSync(path, "utf8"));
   const fTokensReverse = {};
   fTokensReverse[protocolAddressesJSON.CXTZ] = AssetType.XTZ;

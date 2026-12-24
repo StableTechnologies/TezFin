@@ -9,6 +9,51 @@ CTMock = sp.io.import_script_from_url("file:contracts/tests/mock/CTokenMock.py")
 OracleMock = sp.io.import_script_from_url("file:contracts/tests/mock/OracleMock.py")
 Exponential = sp.io.import_script_from_url("file:contracts/utils/Exponential.py")
 RV = sp.io.import_script_from_url("file:contracts/tests/utils/ResultViewer.py")
+GOV = sp.io.import_script_from_url("file:contracts/Governance.py")
+
+
+@sp.add_test(name="Etherlink_price_reanchor")
+def etherlink_price_reanchor():
+    scenario = sp.test_scenario()
+    admin = sp.test_account("Oracle admin")
+    other = sp.test_account("Other")
+    market = sp.address("KT11")
+    oracle = OracleMock.OracleMock()
+    governance = GOV.EtherlinkGovernance(admin.address)
+    scenario += oracle
+    scenario += governance
+    comptroller = CMPT.EtherlinkComptroller(governance.address, oracle.address, sp.nat(0), sp.nat(0))
+    scenario += comptroller
+    governance.supportMarket(comptroller=comptroller.address,
+        market=sp.record(cToken=market, name="XTZ", priceExp=1)).run(sender=admin)
+    governance.setPriceOracleAndTimeDiff(comptroller=comptroller.address, priceOracle=oracle.address,
+                                         timeDiff=30).run(sender=admin)
+    bounds = sp.record(cToken=market, minPrice=50, maxPrice=300, maxChangeBps=0)
+    governance.setPriceBounds(comptroller=comptroller.address, bounds=bounds).run(
+        sender=admin, valid=False, exception="PRICE_CHANGE_LIMIT_REQUIRED")
+    governance.setPriceBounds(comptroller=comptroller.address,
+        bounds=sp.record(cToken=market, minPrice=50, maxPrice=300, maxChangeBps=100)).run(sender=admin)
+    oracle.setPrice(100)
+    comptroller.updateAssetPricesWithView(sp.set([market])).run(level=1, now=sp.timestamp(100))
+    oracle.setPrice(200)
+    comptroller.updateAssetPricesWithView(sp.set([market])).run(level=2, now=sp.timestamp(101), valid=False)
+    quote = sp.record(cToken=market, expectedPrice=200)
+    governance.reanchorPrice(comptroller=comptroller.address, quote=quote).run(sender=other, valid=False)
+    governance.reanchorPrice(comptroller=comptroller.address,
+        quote=sp.record(cToken=market, expectedPrice=201)).run(sender=admin, level=2, now=sp.timestamp(101),
+                                                             valid=False, exception="REANCHOR_PRICE_MISMATCH")
+    oracle.setTimestamp(sp.timestamp(99))
+    governance.reanchorPrice(comptroller=comptroller.address, quote=quote).run(
+        sender=admin, level=2, now=sp.timestamp(101), valid=False, exception="REANCHOR_PRICE_MISMATCH")
+    governance.reanchorPrice(comptroller=comptroller.address, quote=quote).run(
+        sender=admin, level=2, now=sp.timestamp(200), valid=False)
+    oracle.clearTimestamp()
+    governance.reanchorPrice(comptroller=comptroller.address, quote=quote).run(
+        sender=admin, level=2, now=sp.timestamp(101))
+    scenario.verify(comptroller.data.markets[market].price.mantissa == 200)
+    oracle.setPrice(201)
+    comptroller.updateAssetPricesWithView(sp.set([market])).run(level=3, now=sp.timestamp(102))
+    scenario.verify(comptroller.data.markets[market].price.mantissa == 201)
 
 
 class ComptrollerTest(CMPT.Comptroller):

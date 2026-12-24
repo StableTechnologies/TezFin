@@ -23,7 +23,8 @@
  * be warm (see docs Etap 5 "Testnet Pyth update runner" if the cache is stale).
  */
 const fs = require('fs');
-const { config, resolveDeployResultPath } = require('./util.js');
+const { config, resolveDeployResultPath, checkChainIdMatch } = require('./util.js');
+const { checkNetworkExpectation } = require('./network_profiles.js');
 
 const NATIVE_ASSETS = ['BTC-USD', 'XTZ-USD', 'USDT-USD'];
 const PROXY_GROUPS = [
@@ -151,8 +152,7 @@ async function verifyGetValidatedPrice(rpc, oracleAddress, chainId, source, comp
     return parsed;
 }
 
-async function main() {
-    const deployResultPath = resolveDeployResultPath();
+async function verifyShadownetPythOracle(deployResultPath = resolveDeployResultPath()) {
     const manifest = JSON.parse(fs.readFileSync(deployResultPath, 'utf8'));
     const oracleAddress = manifest.TezFinOracle;
     if (!oracleAddress) {
@@ -171,6 +171,10 @@ async function main() {
         rpcJson(rpc, '/chains/main/chain_id'),
         rpcJson(rpc, '/chains/main/blocks/head/header'),
     ]);
+    const profile = config.networkProfile === 'etherlink-shadownet' ? 'etherlink-shadownet' : 'shadownet';
+    checkNetworkExpectation(profile, config.networkProfile, chainId, rpc);
+    checkNetworkExpectation(profile, manifest.networkProfile, chainId, rpc);
+    checkChainIdMatch(manifest.chainId, chainId, deployResultPath);
     const headTimestamp = Math.floor(Date.parse(header.timestamp) / 1000);
     console.log(`[INFO] Oracle ${oracleAddress} on ${rpc} (chain ${chainId}, head=${headTimestamp})`);
 
@@ -207,7 +211,11 @@ async function main() {
     console.log('\nAll Shadownet Pyth/NAC smoke-test checks passed.');
 }
 
-main().catch((error) => {
-    console.error(`[ERROR] Shadownet Pyth oracle verification failed: ${error.message}`);
-    process.exitCode = 1;
-});
+if (require.main === module) {
+    verifyShadownetPythOracle().catch((error) => {
+        console.error(`[ERROR] Shadownet Pyth oracle verification failed: ${error.message}`);
+        process.exitCode = 1;
+    });
+}
+
+module.exports = { verifyShadownetPythOracle };

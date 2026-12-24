@@ -30,9 +30,14 @@ const ErrorModal = (props) => {
             gifSrc={errorGif}
             tokenText={
                 <>
-                    {(errType === 'error' && error) && (error.description || `could not ${tokenText} ${token} token`)}
-                    {(errType === 'confirmError') && 'Check your wallet activity before retrying. The transaction may already be on chain.'}
-                    {(errType === 'evaluationError') && 'Could not construct operation.'}
+                    {(errType === 'error' && error) && (error.description || error.message || `could not ${tokenText} ${token} token`)}
+                    {errType === 'confirmError' && (
+                        <>
+                            {error?.message && <span>{error.message}<br /></span>}
+                            Check your wallet activity before retrying. The transaction may already be on chain.
+                        </>
+                    )}
+                    {(errType === 'evaluationError') && (error?.message || 'Could not construct operation.')}
                 </>
             }
             button={

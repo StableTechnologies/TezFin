@@ -66,3 +66,13 @@ test('the fresh page consumes the Change Wallet request exactly once', () => {
     expect(getWallet).toHaveBeenCalledTimes(1);
     expect(deactivateAccount).not.toHaveBeenCalled();
 });
+
+test('shows a network mismatch and clears it on a fresh connection attempt', async () => {
+    getWallet.mockRejectedValueOnce(new Error('Wrong Michelson network'));
+    openNav();
+    fireEvent.click(screen.getByText('Connect Wallet'));
+    expect(await screen.findByText('Wrong Michelson network')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Connect Wallet'));
+    expect(screen.queryByText('Wrong Michelson network')).toBeNull();
+    expect(getWallet).toHaveBeenCalledTimes(2);
+});

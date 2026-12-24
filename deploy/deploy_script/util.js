@@ -5,25 +5,20 @@ const glob = require('glob');
 const { InMemorySigner } = require('@taquito/signer');
 const { TezosToolkit } = require('@taquito/taquito');
 const { encodeAddress, encodeKeyHash } = require('@taquito/utils');
+const {
+    resolveNetworkConfig, resolveManifestPath, checkNetworkExpectation, isActuallyMainnet, getNetworkProfile,
+} = require('./network_profiles.js');
 
 const configPath = path.join(__dirname, 'config.json');
-const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+const config = resolveNetworkConfig(JSON.parse(fs.readFileSync(configPath, 'utf8')));
 
 // Single source of truth for the manifest path so prepare/deploy/verify-oracle/preflight
 // can never silently disagree about which file they're reading/writing. Resolution order:
 //   1. DEPLOY_MANIFEST env var, if set (explicit override always wins).
-//   2. A profile-specific default derived from config.json's networkProfile, so a
-//      mainnet config.json never defaults to the Previewnet manifest file (or vice versa).
+//   2. The selected profile (TEZFIN_NETWORK_PROFILE overrides config.json) has its own
+//      manifest filename in the shared network_profiles.json registry.
 function resolveDeployResultPath() {
-    if (process.env.DEPLOY_MANIFEST) {
-        return path.resolve(process.env.DEPLOY_MANIFEST);
-    }
-    const fileName = config.networkProfile === 'mainnet'
-        ? 'deploy.mainnet.json'
-        : config.networkProfile === 'shadownet'
-            ? 'deploy.shadownet.json'
-            : 'deploy.json';
-    return path.join(__dirname, '../../TezFinBuild/deploy_result', fileName);
+    return resolveManifestPath(config.networkProfile);
 }
 
 function getRequiredEnv(name) {
@@ -170,7 +165,7 @@ async function findOriginationAddress(opHash, {
     throw new Error(`Timed out waiting for confirmation of ${opHash}`);
 }
 
-async function deployMichelsonContract(tezos, contract, initialStorage, name) {
+function transactionLimits(estimate, limits) {
     const feeSafetyMultiplier = Number(
         process.env.TEZOS_FEE_SAFETY_MULTIPLIER || config.feeSafetyMultiplier || 1.2,
     );
@@ -178,22 +173,43 @@ async function deployMichelsonContract(tezos, contract, initialStorage, name) {
         throw new Error('TEZOS_FEE_SAFETY_MULTIPLIER must be a number greater than or equal to 1.');
     }
 
+    const fee = Math.ceil(estimate.suggestedFeeMutez * feeSafetyMultiplier);
+    if (limits && (BigInt(fee) > BigInt(limits.maxFeeMutez) ||
+        BigInt(estimate.storageLimit) > BigInt(limits.maxStorageBytes))) {
+        throw new Error('Estimated fee/storage exceeds the explicit deployment write limits');
+    }
+    return { fee, gasLimit: estimate.gasLimit, storageLimit: estimate.storageLimit };
+}
+
+class BeforeBroadcastError extends Error {
+    constructor(error) {
+        super(`Operation was not broadcast: ${error.message}`, { cause: error });
+        this.name = 'BeforeBroadcastError';
+    }
+}
+
+async function deployMichelsonContract(tezos, contract, initialStorage, name, onInjected, limits) {
     const params = {
         balance: '0',
         code: contract,
         init: initialStorage,
     };
-    const estimate = await tezos.estimate.originate(params);
-    const fee = Math.ceil(estimate.suggestedFeeMutez * feeSafetyMultiplier);
+    let estimate;
+    let bounded;
+    try {
+        estimate = await tezos.estimate.originate(params);
+        bounded = transactionLimits(estimate, limits);
+    } catch (error) {
+        throw new BeforeBroadcastError(error);
+    }
     console.log(
-        `[INFO] ${name} fee estimate: ${estimate.suggestedFeeMutez} mutez; using ${fee} mutez`,
+        `[INFO] ${name} fee estimate: ${estimate.suggestedFeeMutez} mutez; using ${bounded.fee} mutez`,
     );
     const operation = await tezos.contract.originate({
         ...params,
-        fee,
-        gasLimit: estimate.gasLimit,
-        storageLimit: estimate.storageLimit,
+        ...bounded,
     });
+    if (onInjected) await onInjected(operation.hash);
     console.log(`[INFO] Injected ${name}: ${operation.hash}`);
 
     let address;
@@ -219,6 +235,9 @@ async function createTezosClient() {
 
     const chainId = await tezos.rpc.getChainId();
     checkChainIdMatch(config.chainId, chainId, 'config.json chainId');
+    if (config.networkProfile) {
+        checkNetworkExpectation(config.networkProfile, config.networkProfile, chainId, config.tezosNode);
+    }
     const publicKeyHash = await signer.publicKeyHash();
     if (config.originator?.pkh && config.originator.pkh !== publicKeyHash) {
         throw new Error(`Configured originator ${config.originator.pkh} does not match signing key ${publicKeyHash}`);
@@ -249,6 +268,11 @@ async function syncDeploymentOriginator(deployResultPath) {
     deployResult.OriginatorAddress = publicKeyHash;
     deployResult.chainId = chainId;
     deployResult.network = config.tezosNode;
+    if (config.networkProfile?.startsWith('etherlink-')) {
+        deployResult.networkProfile = config.networkProfile;
+        deployResult.evmChainId = config.evmChainId;
+        deployResult.evmNode = config.evmNode;
+    }
     writeDeployResult(deployResultPath, JSON.stringify(deployResult, null, '  '));
     console.log(`[INFO] Set OriginatorAddress to ${publicKeyHash} in ${deployResultPath}`);
 }
@@ -287,12 +311,12 @@ function writeDeployResult(jsonPath, data) {
     fs.writeFileSync(jsonPath, data + os.EOL)
 }
 
-async function fetchOnChainScript(tezos, address) {
-    return tezos.rpc.getScript(address);
+async function fetchOnChainScript(tezos, address, block) {
+    return tezos.rpc.getScript(address, { block });
 }
 
-async function fetchOnChainStorage(tezos, address) {
-    return tezos.rpc.getStorage(address);
+async function fetchOnChainStorage(tezos, address, block) {
+    return tezos.rpc.getStorage(address, { block });
 }
 
 // Micheline JSON from the RPC and from SmartPy's compiled output can differ in key
@@ -404,7 +428,15 @@ function checkChainIdMatch(expectedChainId, actualChainId, context) {
 }
 
 async function enforceDeploymentPreflight(deployResultPath, networkProfile, chainId, preflight, oracleVerification) {
-    const isMainnet = networkProfile === 'mainnet' || chainId === 'NetXdQprcVkpaWU';
+    const etherlinkMainnet = getNetworkProfile('etherlink-mainnet');
+    if (networkProfile === etherlinkMainnet.networkProfile || chainId === etherlinkMainnet.chainId) {
+        throw new Error(
+            'Etherlink Mainnet deployment is not enabled yet: the L2 deployment pipeline, ' +
+            'approved market inventory and L2-specific production preflight are still required. ' +
+            'The Tezos L1 mainnet allowlist must not be reused for Etherlink.',
+        );
+    }
+    const isMainnet = isActuallyMainnet(networkProfile, chainId);
     if (!isMainnet) {
         return;
     }
@@ -418,10 +450,10 @@ async function enforceDeploymentPreflight(deployResultPath, networkProfile, chai
 // trust it enough to skip re-deploying. This prevents silently reusing a stale or
 // unrelated address just because a key happens to exist in the manifest (e.g. a
 // manifest copied from another network, or an address that was never confirmed).
-async function verifyExistingContract(tezos, address, expectedCode, expectedStorage, directoryName) {
+async function verifyExistingContract(tezos, address, expectedCode, expectedStorage, directoryName, block = 'head', fullStorage = false) {
     let script;
     try {
-        script = await fetchOnChainScript(tezos, address);
+        script = await fetchOnChainScript(tezos, address, block);
     } catch (error) {
         throw new Error(
             `Manifest entry "${directoryName}" points to ${address}, but no contract could be found ` +
@@ -438,8 +470,8 @@ async function verifyExistingContract(tezos, address, expectedCode, expectedStor
         );
     }
 
-    const onChainStorage = await fetchOnChainStorage(tezos, address);
-    if (directoryName.endsWith('_IRM') && !micheline_equal(onChainStorage, expectedStorage)) {
+    const onChainStorage = await fetchOnChainStorage(tezos, address, block);
+    if ((fullStorage || directoryName.endsWith('_IRM')) && !micheline_equal(onChainStorage, expectedStorage)) {
         throw new Error(
             `Manifest entry "${directoryName}" (${address}) has matching code but its immutable IRM ` +
             `parameters do not match the compiled initial storage. Refusing to skip deployment; ` +
@@ -461,6 +493,18 @@ async function verifyExistingContract(tezos, address, expectedCode, expectedStor
         );
     }
     console.log(`[INFO] Verified ${directoryName} at ${address} matches compiled code and critical storage addresses on-chain`);
+}
+
+async function withDeploymentLock(runDir, action) {
+    const lock = path.join(runDir, 'pipeline.lock');
+    const descriptor = fs.openSync(lock, 'wx', 0o600);
+    try {
+        fs.writeFileSync(descriptor, `${process.pid}\n`);
+        return await action();
+    } finally {
+        fs.closeSync(descriptor);
+        fs.unlinkSync(lock);
+    }
 }
 
 async function runDeployment(compiledContractsPath, deployResultPath, overrides = {}) {
@@ -571,10 +615,13 @@ async function verifyOracleAddress(deployResultPath) {
 }
 
 module.exports = {
+    BeforeBroadcastError,
+    transactionLimits,
     checkConnection,
     runE2E,
     run,
     runDeployment,
+    deployMichelsonContract,
     syncDeploymentOriginator,
     verifyOracleAddress,
     config,
@@ -589,5 +636,6 @@ module.exports = {
     extractAddressBindings,
     diffAddressBindings,
     verifyExistingContract,
+    withDeploymentLock,
     enforceDeploymentPreflight,
 }

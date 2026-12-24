@@ -221,4 +221,37 @@ export const blocksPerMinute: Record<Network, number> = {
   mainnet: 10,
   shadownet: 10,
   "tezosx-previewnet": 120,
+  // Etherlink levels follow EVM blocks; keep in sync with blockTimeMs in deploy/network_profiles.json.
+  "etherlink-mainnet": 60000 / 1000,
+  "etherlink-shadownet": 60000 / 5500,
+};
+
+export const etherlinkShadownetAddresses: ProtocolAddresses = {
+  network: Network.EtherlinkShadownet,
+  chainId: "NetXtLrzvQDobza",
+  comptroller: "KT1XrrAzfZvbEiJ1p5Z1FsEUGxwzwiDDxmzb",
+  governance: "KT1Acq7DJGpqcWeYUCrSbZwA66tLGbVbh6iS",
+  oracle: "KT1Xa3v7a4PZ96UxoEuhJT59hs9ATzgwHAte",
+  fTokens: {
+    XTZ: "KT1ArQECa35tZdizYTwXqxKshC6znzTimM8g",
+    USDT: "KT18eGjB3ErVWZw2stUu2xYFhsuqk4duLek2",
+  },
+  fTokensReverse: {
+    KT1ArQECa35tZdizYTwXqxKshC6znzTimM8g: AssetType.XTZ,
+    KT18eGjB3ErVWZw2stUu2xYFhsuqk4duLek2: AssetType.USDT,
+  },
+  interestRateModel: {
+    XTZ: "KT1NN5Vagvqv3M94wQ8XK2e4YkJfdnHgyL97",
+    USDT: "KT1ECW1e8NdY4vCPY3pkLj4HaE4QzFG7ddbw",
+  },
+  underlying: {
+    XTZ: { assetType: AssetType.XTZ, tokenStandard: TokenStandard.XTZ, decimals: 6, protectedMint: true },
+    USDT: {
+      assetType: AssetType.USDT,
+      tokenStandard: TokenStandard.ERC20,
+      decimals: 6,
+      address: "0xcaF86109F34d74DE0e554FD5E652C412517374fb",
+      nacHelper: "KT1BjLaq8Q1DmydVgagB2FidGMCa1iAHwtTU",
+    },
+  },
 };

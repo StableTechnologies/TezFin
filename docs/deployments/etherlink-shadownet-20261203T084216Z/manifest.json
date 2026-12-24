@@ -1,0 +1,97 @@
+{
+  "networkProfile": "etherlink-shadownet",
+  "chainId": "NetXtLrzvQDobza",
+  "evmChainId": 127823,
+  "network": "https://michelson.etherlink.shadownet.octez.io",
+  "evmNode": "https://node.shadownet.etherlink.com",
+  "OriginatorAddress": "tz1XTWbfhyWK9xmPAa6TyQUSv437JFgZDzgA",
+  "DeploymentScope": "FULL_PROTOCOL",
+  "MarketActivationApproved": false,
+  "CoreRiskParametersApproved": true,
+  "Markets": [
+    "XTZ",
+    "USDT"
+  ],
+  "CoreRiskParameters": {
+    "closeFactorMantissa": "500000000000000000",
+    "liquidationIncentiveMantissa": "1050000000000000000"
+  },
+  "PythCore": "0xf77705A55aA859A80f60b8d8C4A03D7f69D2D7Ba",
+  "USDt": "0xcaF86109F34d74DE0e554FD5E652C412517374fb",
+  "ProtocolParameters": {
+    "maxPriceAgeSeconds": 300,
+    "protocolSeizeShareMantissa": "4761904761904761",
+    "feeds": {
+      "XTZ": {
+        "feedId": "0x0affd4b8ad136a21d79bc82450a325ee12ff55a235abc242666e423b8bcffd03",
+        "maxConfidenceBps": 50
+      },
+      "USDT": {
+        "feedId": "0x2b89b9dc8fdf9f34709a5b106b472f0f39bb6ca9ce04b0fd7f2e971688e2e53b",
+        "maxConfidenceBps": 10
+      },
+      "BTC": {
+        "feedId": "0xe62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
+        "maxConfidenceBps": 25
+      }
+    },
+    "markets": {
+      "XTZ": {
+        "collateralFactorMantissa": "400000000000000000",
+        "reserveFactorMantissa": "50000000000000000",
+        "supplyCap": "800000000",
+        "borrowCap": "0",
+        "initialExchangeRateMantissa": "1000000000000000000",
+        "irm": {
+          "baseRatePerBlock": "0",
+          "multiplierPerBlock": "0",
+          "jumpMultiplierPerBlock": "0",
+          "kink": "880000000000000000"
+        },
+        "priceBounds": {
+          "minPrice": "20000",
+          "maxPrice": "5000000",
+          "maxChangeBps": "5000"
+        }
+      },
+      "USDT": {
+        "collateralFactorMantissa": "0",
+        "reserveFactorMantissa": "100000000000000000",
+        "supplyCap": "100000000",
+        "borrowCap": "2000000",
+        "initialExchangeRateMantissa": "1000000000000000000",
+        "irm": {
+          "baseRatePerBlock": "0",
+          "multiplierPerBlock": "11889166667",
+          "jumpMultiplierPerBlock": "639375000000",
+          "kink": "880000000000000000"
+        },
+        "priceBounds": {
+          "minPrice": "950000",
+          "maxPrice": "1050000",
+          "maxChangeBps": "500"
+        }
+      }
+    },
+    "externalCodeHashes": {
+      "PythCore": "43a632eed320c4b283d47bbcd561b0f1481150cd005b613fecbb0cb08ac6228d",
+      "PythCoreImplementation": "d56538d886778e12cbf21303aac671090a4e25b80f2ffbab36b5fa206dd4c5dc",
+      "USDt": "e7114477910b119b8a586afe0fa51053ba18b002adee8f8af5317a6af51f5ffb"
+    },
+    "externalImplementations": {
+      "PythCore": "0xad2b52d2af1a9bd5c561894cdd84f7505e1cd0b5"
+    },
+    "writeLimits": {
+      "maxFeeMutez": "200000",
+      "maxStorageBytes": "60000"
+    }
+  },
+  "TezFinOracle": "KT1Xa3v7a4PZ96UxoEuhJT59hs9ATzgwHAte",
+  "Governance": "KT1Acq7DJGpqcWeYUCrSbZwA66tLGbVbh6iS",
+  "Comptroller": "KT1XrrAzfZvbEiJ1p5Z1FsEUGxwzwiDDxmzb",
+  "ERC20NacHelper": "KT1BjLaq8Q1DmydVgagB2FidGMCa1iAHwtTU",
+  "CXTZ_IRM": "KT1NN5Vagvqv3M94wQ8XK2e4YkJfdnHgyL97",
+  "CERC20_IRM": "KT1ECW1e8NdY4vCPY3pkLj4HaE4QzFG7ddbw",
+  "CXTZ": "KT1ArQECa35tZdizYTwXqxKshC6znzTimM8g",
+  "CERC20": "KT18eGjB3ErVWZw2stUu2xYFhsuqk4duLek2"
+}

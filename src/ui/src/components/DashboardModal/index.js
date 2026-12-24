@@ -73,7 +73,8 @@ const DashboardModal = (props) => {
     const { address, underlyingBalances } = useSelector((state) => state.addWallet.account);
     const { totalCollateral } = useSelector((state) => state.supplyComposition.supplyComposition);
     const { borrowing, borrowLimit } = useSelector((state) => state.borrowComposition.borrowComposition);
-    const recoveryMode = isRecoveryMode();
+    const { markets } = useSelector((state) => state.market);
+    const recoveryMode = isRecoveryMode() || Object.values(markets).some((market) => market.currentPrice === null);
 
     const tezBalance = decimalify(underlyingBalances?.XTZ, decimals.XTZ);
     const precision = decimals[tokenDetails.title];
@@ -111,8 +112,11 @@ const DashboardModal = (props) => {
 
     useEffect(() => {
         setLimit(borrowLimit);
-        setLimitUsed(new BigNumber(borrowing).dividedBy(new BigNumber(totalCollateral)).multipliedBy(100));
-    }, [borrowing, borrowLimit]);
+        // Compositions are null when any market price is unavailable.
+        setLimitUsed(borrowing === null || totalCollateral === null
+            ? ''
+            : new BigNumber(borrowing).dividedBy(new BigNumber(totalCollateral)).multipliedBy(100));
+    }, [borrowing, borrowLimit, totalCollateral]);
 
     return (
         <React.Fragment>
@@ -430,12 +434,10 @@ const DashboardModal = (props) => {
                     <Grid container>
                         <Grid item xs={12}>
                             <Box className={`${classes.progressBar} ${visibility || recoveryMode ? '' : classes.visibility}`}>
-                                {recoveryMode
-                                    ? <Typography>Unavailable</Typography>
-                                    : <CustomizedProgressBars
-                                        value={address && pendingLimitUsed ? Number(pendingLimitUsed) : Number(limitUsed)}
-                                        height="8px"
-                                    />}
+                                <CustomizedProgressBars
+                                    value={recoveryMode ? 0 : (address && pendingLimitUsed ? Number(pendingLimitUsed) : Number(limitUsed))}
+                                    height="8px"
+                                />
                             </Box>
                         </Grid>
                     </Grid>
@@ -495,7 +497,7 @@ const DashboardModal = (props) => {
                                             <Typography className={classes.warningText}>{errorText}</Typography>
                                         )}
                                         <Typography className={classes.warningText}>
-                                            {new BigNumber(tezBalance).lt(0.25)
+                                            {new BigNumber(tezBalance || 0).lt(0.25)
                                                 && 'Your XTZ balance is low. You may soon not be able to process any new operation if you don\'t add XTZ to your wallet.'}
                                         </Typography>
                                     </>

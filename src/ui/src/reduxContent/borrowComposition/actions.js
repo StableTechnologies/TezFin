@@ -16,6 +16,15 @@ export const borrowCompositionAction = (borrowedMarkets) => async (dispatch, get
     const state = getState();
 
     const { totalCollateral } = state.supplyComposition.supplyComposition;
+    if (totalCollateral === null || borrowedMarkets.some((market) => market.priceAvailable === false)) {
+        dispatch({
+            type: GET_BORROW_COMPOSITION_DATA,
+            payload: {
+                assets: [], borrowing: null, borrowLimit: null, borrowUtilization: null
+            }
+        });
+        return;
+    }
 
     let borrowComposition = {};
     const assets = [];
